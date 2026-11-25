@@ -18,7 +18,7 @@ const TICKS = Number(args.get('ticks') ?? 600);
 let bytes = 0;
 class NullConn implements Connection {
   readonly ip = '0.0.0.0';
-  sendBinary(d: ArrayBuffer): void {
+  sendBinary(d: Uint8Array): void {
     bytes += d.byteLength;
   }
   sendJson(_m: ServerControl): void {}
@@ -36,9 +36,10 @@ const players = Array.from({ length: N }, (_, i) => {
 });
 
 const times: number[] = [];
+const byPlayer = new Map<unknown, typeof arena.snakes extends Map<number, infer S> ? S : never>();
 for (let t = 0; t < TICKS; t++) {
   for (const p of players) {
-    const sn = [...arena.snakes.values()].find((s) => s.player === p.player);
+    const sn = byPlayer.get(p.player);
     if (!sn) {
       if (rng.next() < 0.1) arena.control(p.player, { t: 'respawn' });
       continue;
@@ -49,9 +50,20 @@ for (let t = 0; t < TICKS; t++) {
     if (Math.hypot(hx, hy) > arena.wall.radius * 0.6) p.wander = Math.atan2(-hy, -hx);
     arena.input(p.player, { seq: ++p.seq, angle: p.wander, boost: rng.next() < 0.05 });
   }
+  byPlayer.clear();
+  for (const s of arena.snakes.values()) byPlayer.set(s.player, s);
   const t0 = performance.now();
   arena.tick();
   times.push(performance.now() - t0);
+}
+if (args.has('trace')) {
+  // Per-100-tick windows: shows whether spikes are start-up or steady state.
+  for (let w = 0; w < times.length; w += 100) {
+    const win = times.slice(w, w + 100).sort((a, b) => a - b);
+    console.log(
+      `ticks ${w}-${w + 99}: p50 ${win[50]?.toFixed(1)} p99 ${win[98]?.toFixed(1)} max ${win.at(-1)?.toFixed(1)}`,
+    );
+  }
 }
 times.sort((a, b) => a - b);
 const q = (p: number): string =>

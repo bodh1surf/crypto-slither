@@ -17,7 +17,8 @@
     "bots": "tsx tools/headless-clients.ts",
     "dev:db": "tsx tools/dev-db.ts",
     "devnet:deposit": "tsx tools/devnet-deposit.ts",
-    "dev:credit": "tsx tools/dev-credit.ts"
+    "dev:credit": "tsx tools/dev-credit.ts",
+    "bot-army": "tsx tools/bot-army.ts"
   },
   "devDependencies": {
     "@arena/shared": "workspace:*",

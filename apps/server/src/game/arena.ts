@@ -34,7 +34,14 @@ import {
   bodyRadiusForMass,
   cents,
   createBody,
-  encodeSnapshot,
+  assembleSnapshotChunks,
+  ORB_WIRE_BYTES,
+  PELLET_WIRE_BYTES,
+  writeOrb,
+  writePellet,
+  encodeSnakeRecord,
+  KEYFRAME_EVERY_TICKS,
+  ORB_SNAPSHOT_EVERY,
   maxMassForValue,
   splitExact,
   stepSnake,
@@ -44,9 +51,6 @@ import {
   type InputMsg,
   type Intent,
   type MotionState,
-  type OrbView,
-  type PelletView,
-  type SnakeView,
   type Tier,
   type UsdCents,
 } from '@arena/shared';
@@ -59,6 +63,7 @@ import { nullReplay, type ReplaySink } from './replay.js';
 import { chooseSpawn, type BodyRef } from './spawn.js';
 import { ItemGrid, PointGrid } from './spatial.js';
 import { Wall } from './wall.js';
+import { WIRE_CELL, WireLayer } from './wireLayer.js';
 
 export interface Snake {
   id: number;
@@ -136,7 +141,12 @@ export function accountIdOf(p: Player): bigint | null {
   return m ? BigInt(m[1] as string) : null;
 }
 
+/** Snapshot buffers are fully overwritten, so skip zero-filling them. */
+const allocSnapshot = (n: number): Uint8Array => Buffer.allocUnsafe(n);
 const COLLIDE_CELL = 96;
+const CELL_OFFSET = 32768;
+const cellKeyOf = (cx: number, cy: number): number =>
+  (cx + CELL_OFFSET) * 65536 + (cy + CELL_OFFSET);
 const INTEREST_CELL = 512;
 const ITEM_CELL = 256;
 const PELLET_REFILL_EVERY = 10;
@@ -155,6 +165,25 @@ export class Arena implements GameHost {
   private readonly pelletGrid = new ItemGrid<Pellet>(ITEM_CELL);
   private readonly orbGrid = new ItemGrid<Orb>(ITEM_CELL);
   private readonly bodyGrid = new PointGrid(COLLIDE_CELL);
+  /** Pre-encoded pellet/orb bytes per coarse cell, for snapshots. */
+  private readonly pelletWire = new WireLayer<Pellet>(PELLET_WIRE_BYTES, writePellet);
+  private readonly orbWire = new WireLayer<Orb>(ORB_WIRE_BYTES, (dv, o, orb) =>
+    writeOrb(dv, o, { x: orb.x, y: orb.y, valueCents: orb.value }),
+  );
+  /** Per-tick dedupe stamps indexed by snake id (cheaper than a Set per player). */
+  private readonly seenStamp = new Uint32Array(0x10000);
+  private readonly deltaStamp = new Uint32Array(0x10000);
+  private readonly keyStamp = new Uint32Array(0x10000);
+  private readonly deltaCache: (Uint8Array | undefined)[] = new Array<Uint8Array | undefined>(
+    0x10000,
+  );
+  private readonly keyCache: (Uint8Array | undefined)[] = new Array<Uint8Array | undefined>(
+    0x10000,
+  );
+  private readonly byIdArray: (Snake | undefined)[] = new Array<Snake | undefined>(0x10000);
+  private stamp = 0;
+  /** Snake ids present in each coarse cell this tick (interest management). */
+  private readonly cellSnakes = new Map<number, Set<number>>();
   private readonly interestGrid = new PointGrid(INTEREST_CELL);
   private readonly chance: Chance;
   private readonly replay: ReplaySink;
@@ -165,6 +194,7 @@ export class Arena implements GameHost {
   private frozen = false;
   private tickInputs: [number, number, number, number][] = [];
   private readonly pendingEntries = new Set<Player>();
+  private readonly spawnedSinceGrid: Snake[] = [];
   private readonly pairKills = new Map<string, number>();
   private pairDay = '';
   readonly tier: Tier;
@@ -198,12 +228,9 @@ export class Arena implements GameHost {
 
   join(p: Player, resumed: boolean): void {
     this.players.add(p);
+    this.known.delete(p); // a (re)connected client has no bodies yet: keyframes for everything
     const sn = this.byPlayer.get(p);
-    p.send({
-      t: 'roster',
-      add: [...this.snakes.values()].map((s) => ({ id: s.id, name: s.player.name })),
-      remove: [],
-    });
+    // Names travel with snake keyframes; there is no roster broadcast to everyone.
     p.send({
       t: 'arena',
       tier: this.tier.id,
@@ -433,6 +460,8 @@ export class Arena implements GameHost {
       orbs: this.orbs.size,
       wallRadius: Math.round(this.wall.radius),
       tickMs: this.lastTickCost,
+      /** Average snakes per snapshot last tick (interest management health). */
+      avgVisible: this.lastAvgVisible,
     };
   }
 
@@ -511,7 +540,23 @@ export class Arena implements GameHost {
     const bodies: BodyRef[] = [...this.snakes.values()].map((s) => s.motion);
     const rng = this.chance.stream(CHANCE_STREAMS.spawn);
     const choice = chooseSpawn(
-      { wallRadius: this.wall.radius, bodies, lastDeath: this.lastDeath.get(p) ?? null },
+      {
+        wallRadius: this.wall.radius,
+        bodies,
+        lastDeath: this.lastDeath.get(p) ?? null,
+        // Grid-backed: only bodies that can matter to a candidate are examined.
+        near: (x, y, r) => {
+          const found = new Map<number, BodyRef>();
+          this.interestGrid.query(x, y, r + 32, (owner) => {
+            if (found.has(owner)) return;
+            const s = this.snakes.get(owner);
+            if (s) found.set(owner, s.motion);
+          });
+          // Snakes spawned since the grid was last rebuilt are not in it yet.
+          for (const s of this.spawnedSinceGrid) found.set(s.id, s.motion);
+          return [...found.values()];
+        },
+      },
       rng,
     );
     const id = this.allocSnakeId();
@@ -540,6 +585,7 @@ export class Arena implements GameHost {
     };
     this.minted += stake;
     this.snakes.set(id, sn);
+    this.spawnedSinceGrid.push(sn);
     this.byPlayer.set(p, sn);
     this.log.info(
       {
@@ -561,7 +607,6 @@ export class Arena implements GameHost {
       seed: rng.seed,
     });
     p.send({ t: 'spawned', snakeId: id });
-    this.broadcast({ t: 'roster', add: [{ id, name: p.name }], remove: [] });
     return sn;
   }
 
@@ -640,11 +685,14 @@ export class Arena implements GameHost {
   }
 
   private rebuildGrids(): void {
+    this.spawnedSinceGrid.length = 0;
     this.bodyGrid.clear();
     this.interestGrid.clear();
+    for (const set of this.cellSnakes.values()) set.clear();
     if (this.tickNo % 200 === 0) {
       this.bodyGrid.compact();
       this.interestGrid.compact();
+      for (const [k, set] of this.cellSnakes) if (set.size === 0) this.cellSnakes.delete(k);
     }
     for (const sn of this.snakes.values()) {
       const pts = sn.motion.points;
@@ -653,7 +701,16 @@ export class Arena implements GameHost {
         const x = pts[i] as number;
         const y = pts[i + 1] as number;
         if (!prot) this.bodyGrid.insert(x, y, sn.id, i >> 1);
-        if ((i >> 1) % 4 === 0) this.interestGrid.insert(x, y, sn.id, i >> 1);
+        if ((i >> 1) % 4 === 0) {
+          this.interestGrid.insert(x, y, sn.id, i >> 1);
+          const k = cellKeyOf(Math.floor(x / WIRE_CELL), Math.floor(y / WIRE_CELL));
+          let set = this.cellSnakes.get(k);
+          if (!set) {
+            set = new Set();
+            this.cellSnakes.set(k, set);
+          }
+          set.add(sn.id);
+        }
       }
     }
   }
@@ -787,7 +844,6 @@ export class Arena implements GameHost {
   private removeSnake(sn: Snake): void {
     this.snakes.delete(sn.id);
     this.byPlayer.delete(sn.player);
-    this.broadcast({ t: 'roster', add: [], remove: [sn.id] });
   }
 
   /** Death spills the snake's entire value as orbs along its body. Integer-exact. */
@@ -819,6 +875,7 @@ export class Arena implements GameHost {
       };
       this.orbs.set(orb.id, orb);
       this.orbGrid.add(orb);
+      this.orbWire.add(orb);
     }
     sn.value = cents(0n);
   }
@@ -838,11 +895,13 @@ export class Arena implements GameHost {
       const cap = maxMassForValue(sn.value);
       this.pelletGrid.within(hx, hy, reach, (p) => {
         this.pelletGrid.remove(p);
+        this.pelletWire.remove(p);
         this.pellets.delete(p.id);
         sn.motion.mass = Math.min(cap, sn.motion.mass + p.mass);
       });
       this.orbGrid.within(hx, hy, reach, (o) => {
         this.orbGrid.remove(o);
+        this.orbWire.remove(o);
         this.orbs.delete(o.id);
         sn.value = cents(sn.value + o.value);
       });
@@ -856,6 +915,7 @@ export class Arena implements GameHost {
       if (o.x * o.x + o.y * o.y > max * max) {
         const [x, y] = this.clampInside(o.x, o.y);
         this.orbGrid.move(o, x, y);
+        this.orbWire.update(o);
       }
     }
   }
@@ -867,6 +927,7 @@ export class Arena implements GameHost {
       if (o.expiresAt > this.tickNo) break; // insertion order == expiry order
       this.orbs.delete(o.id);
       this.orbGrid.remove(o);
+      this.orbWire.remove(o);
       total += o.value;
       this.replay.write({ k: 'orbExpired', tick: this.tickNo, orb: o.id, value: o.value });
     }
@@ -906,6 +967,7 @@ export class Arena implements GameHost {
       const orb: Orb = { id: this.nextItemId++, x, y, value, expiresAt: this.tickNo + r.ticksLeft };
       this.orbs.set(orb.id, orb);
       this.orbGrid.add(orb);
+      this.orbWire.add(orb);
       total += value;
     }
     this.minted += total;
@@ -917,6 +979,7 @@ export class Arena implements GameHost {
     const p: Pellet = { id: this.nextItemId++, x: cx, y: cy, mass };
     this.pellets.set(p.id, p);
     this.pelletGrid.add(p);
+    this.pelletWire.add(p);
   }
 
   private refillPellets(initial: boolean): void {
@@ -928,6 +991,7 @@ export class Arena implements GameHost {
       if (p.x * p.x + p.y * p.y > max2) {
         this.pellets.delete(p.id);
         this.pelletGrid.remove(p);
+        this.pelletWire.remove(p);
       }
     }
     const missing = target - this.pellets.size;
@@ -953,21 +1017,76 @@ export class Arena implements GameHost {
       if (sn) this.kill(sn, 'disconnect', null);
       this.players.delete(p);
       this.lastDeath.delete(p);
+      this.known.delete(p);
+      this.slots.delete(p);
       this.opts.onPlayerGone?.(p);
     }
   }
 
   // -------------------------------------------------------------- snapshots
 
-  private broadcast(msg: Parameters<Player['send']>[0]): void {
-    for (const p of this.players) p.send(msg);
+  /** Per player: snakes the client already has a body for (id -> spawn tick, last keyframe tick). */
+  private readonly known = new Map<Player, Map<number, { spawnTick: number; lastKey: number }>>();
+  /** Per player: a slot that staggers pellet/orb resends across ticks (no every-3rd-tick spikes). */
+  private readonly slots = new Map<Player, number>();
+  private nextSlot = 0;
+  private lastAvgVisible = 0;
+
+  private flagsOf(s: Snake): number {
+    let flags = 0;
+    if (this.isProtected(s)) flags |= SNAKE_FLAG.protected;
+    if (s.boosting) flags |= SNAKE_FLAG.boosting;
+    // Only players within interest range receive this, so only nearby players see the ring.
+    if (s.cashout) flags |= SNAKE_FLAG.cashingOut;
+    if (!s.player.conn) flags |= SNAKE_FLAG.disconnected;
+    return flags;
   }
 
   private sendSnapshots(): void {
     const tickCost = Math.round(this.lastTickCost * 10);
-    const sendPellets = this.tickNo % PELLET_SNAPSHOT_EVERY === 0;
+    const R = INTEREST_RADIUS;
+    // Each snake is encoded at most twice per tick (head-only and keyframe), however many
+    // players see it. Flat arrays indexed by snake id, valid when the stamp matches this tick.
+    const tick = this.tickNo;
+    const record = (sn: Snake, key: boolean): Uint8Array => {
+      const stamps = key ? this.keyStamp : this.deltaStamp;
+      const cache = key ? this.keyCache : this.deltaCache;
+      if (stamps[sn.id] === tick) return cache[sn.id] as Uint8Array;
+      const r = encodeSnakeRecord(
+        {
+          id: sn.id,
+          flags: this.flagsOf(sn),
+          mass: sn.motion.mass,
+          angle: sn.motion.angle,
+          valueCents: sn.value,
+          points: sn.motion.points,
+          name: sn.player.name,
+        },
+        key,
+      );
+      cache[sn.id] = r;
+      stamps[sn.id] = tick;
+      return r;
+    };
+    const byId = this.byIdArray;
+    byId.fill(undefined);
+    for (const sn of this.snakes.values()) byId[sn.id] = sn;
+    const ids: number[] = [];
+
+    let visibleTotal = 0;
+    let sent = 0;
     for (const p of this.players) {
       if (!p.conn) continue;
+      let known = this.known.get(p);
+      if (!known) {
+        known = new Map();
+        this.known.set(p, known);
+      }
+      let slot = this.slots.get(p);
+      if (slot === undefined) {
+        slot = this.nextSlot++;
+        this.slots.set(p, slot);
+      }
       const own = this.byPlayer.get(p);
       let cx: number;
       let cy: number;
@@ -979,60 +1098,75 @@ export class Arena implements GameHost {
         cx = ld.x;
         cy = ld.y;
       }
-      const ids = new Set<number>();
-      if (own) ids.add(own.id);
-      const R = INTEREST_RADIUS;
-      this.interestGrid.query(cx, cy, R, (owner, index) => {
-        if (ids.has(owner)) return;
-        const s = this.snakes.get(owner);
-        if (!s) return;
-        const px = s.motion.points[index * 2] as number;
-        const py = s.motion.points[index * 2 + 1] as number;
-        if (Math.abs(px - cx) <= R && Math.abs(py - cy) <= R) ids.add(owner);
-      });
-      const snakes: SnakeView[] = [];
+      ids.length = 0;
+      const st = ++this.stamp;
+      if (own) {
+        ids.push(own.id);
+        this.seenStamp[own.id] = st;
+      }
+      // Cell-aligned interest box: union of the snake sets of the overlapping cells.
+      const x0 = Math.floor((cx - R) / WIRE_CELL);
+      const x1 = Math.floor((cx + R) / WIRE_CELL);
+      const y0 = Math.floor((cy - R) / WIRE_CELL);
+      const y1 = Math.floor((cy + R) / WIRE_CELL);
+      for (let gx = x0; gx <= x1; gx++) {
+        for (let gy = y0; gy <= y1; gy++) {
+          const set = this.cellSnakes.get(cellKeyOf(gx, gy));
+          if (!set) continue;
+          for (const id of set) {
+            if (this.seenStamp[id] === st) continue;
+            this.seenStamp[id] = st;
+            ids.push(id);
+          }
+        }
+      }
+      visibleTotal += ids.length;
+      sent++;
+      const records: Uint8Array[] = [];
       for (const id of ids) {
-        const s = this.snakes.get(id);
+        const s = byId[id];
         if (!s) continue;
-        let flags = 0;
-        if (this.isProtected(s)) flags |= SNAKE_FLAG.protected;
-        if (s.boosting) flags |= SNAKE_FLAG.boosting;
-        // Only players within interest range receive this, so only nearby players see the ring.
-        if (s.cashout) flags |= SNAKE_FLAG.cashingOut;
-        if (!s.player.conn) flags |= SNAKE_FLAG.disconnected;
-        snakes.push({
-          id,
-          flags,
-          mass: s.motion.mass,
-          angle: s.motion.angle,
-          valueCents: s.value,
-          points: s.motion.points,
-        });
+        const k = known.get(id);
+        let needKey: boolean;
+        if (!k) {
+          known.set(id, { spawnTick: s.spawnTick, lastKey: tick });
+          needKey = true;
+        } else if (k.spawnTick !== s.spawnTick || tick - k.lastKey >= KEYFRAME_EVERY_TICKS) {
+          k.spawnTick = s.spawnTick;
+          k.lastKey = tick;
+          needKey = true;
+        } else {
+          needKey = false;
+        }
+        records.push(record(s, needKey));
       }
-      let pellets: PelletView[] | null = null;
-      if (sendPellets) {
-        const list: PelletView[] = [];
-        this.pelletGrid.inBox(cx, cy, R, (pl) => {
-          if (list.length < 4000) list.push(pl);
-        });
-        pellets = list;
-      }
-      const orbs: OrbView[] = [];
-      this.orbGrid.inBox(cx, cy, R, (o) => {
-        if (orbs.length < 3000) orbs.push({ id: o.id, x: o.x, y: o.y, valueCents: o.value });
-      });
+      // Forget snakes that left view so they get a keyframe when they come back.
+      for (const id of known.keys()) if (this.seenStamp[id] !== st) known.delete(id);
+
+      const pellets =
+        (this.tickNo + slot) % PELLET_SNAPSHOT_EVERY === 0
+          ? this.pelletWire.chunksInBox(cx, cy, R, 4000)
+          : null;
+      const orbs =
+        (this.tickNo + slot) % ORB_SNAPSHOT_EVERY === 0
+          ? this.orbWire.chunksInBox(cx, cy, R, 4000)
+          : null;
       p.conn.sendBinary(
-        encodeSnapshot({
-          tick: this.tickNo,
-          ackSeq: own?.ackSeq ?? 0,
-          selfId: own?.id ?? 0,
-          wallRadius: this.wall.radius,
-          tickCost,
-          snakes,
+        assembleSnapshotChunks(
+          {
+            tick: this.tickNo,
+            ackSeq: own?.ackSeq ?? 0,
+            selfId: own?.id ?? 0,
+            wallRadius: this.wall.radius,
+            tickCost,
+          },
+          records,
           pellets,
           orbs,
-        }),
+          allocSnapshot,
+        ),
       );
     }
+    this.lastAvgVisible = sent ? Math.round((visibleTotal / sent) * 10) / 10 : 0;
   }
 }

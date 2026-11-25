@@ -15,6 +15,7 @@ import {
   SPEED_PER_TICK,
   TICK_MS,
   Rng,
+  BodyTracker,
   decodeSnapshot,
   encodeInput,
   type ServerControl,
@@ -58,6 +59,7 @@ function runClient(idx: number): Promise<void> {
     allStats.push(st);
     const rng = new Rng(1000 + idx);
     const pred = new Predictor();
+    const tracker = new BodyTracker();
     const ws = new WebSocket(URL);
     ws.binaryType = 'arraybuffer';
     let selfId = 0;
@@ -110,7 +112,7 @@ function runClient(idx: number): Promise<void> {
         if (s.snakes.length >= Math.min(N, 2)) st.sawOthers++;
         if (s.selfId !== 0) {
           selfId = s.selfId;
-          const own = s.snakes.find((x) => x.id === s.selfId);
+          const own = tracker.apply(s.snakes).find((x) => x.id === s.selfId);
           if (own) {
             const d = pred.reconcile(own, s.ackSeq);
             if (d >= 0) st.divergence.push(d);

@@ -3,7 +3,7 @@
  * both run identical physics. Distances are in world pixels.
  */
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 // ---- Time: fixed timestep, physics never sees wall-clock dt ----
 export const TICK_HZ = 20;
@@ -85,9 +85,11 @@ export const DISCONNECT_GRACE_TICKS = ticksFromSeconds(30);
 
 // ---- Networking ----
 /** Radius around the player's head within which entities are sent. */
-export const INTEREST_RADIUS = 1400;
+export const INTEREST_RADIUS = 1200;
 /** Pellets are static, so they are resent only every N ticks (orbs and snakes every tick). */
-export const PELLET_SNAPSHOT_EVERY = 3;
+export const PELLET_SNAPSHOT_EVERY = 6;
+/** Gold orbs never move either; resent on the same cadence. */
+export const ORB_SNAPSHOT_EVERY = 3;
 /** Remote snakes are rendered this far behind the newest snapshot. */
 export const INTERP_DELAY_MS = 100;
 /** Server keeps at most this many queued inputs per player; extras are dropped. */

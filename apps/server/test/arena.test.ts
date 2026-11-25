@@ -167,9 +167,9 @@ describe('gold', () => {
     arena.tick();
     arena.tick();
     expect(arena.snakes.has(a.snake.id)).toBe(false);
-    // Drive b back over its own former position... simpler: teleport b onto each orb.
-    const snap = b.conn.snaps.at(-1)!;
-    for (const o of snap.orbs) {
+    // Orbs are resent every few ticks; let one go out, then teleport b onto each orb.
+    for (let i = 0; i < 3; i++) arena.tick();
+    for (const o of [...b.conn.lastOrbs]) {
       place(arena, b.snake, o.x, o.y, 0);
       arena.tick();
     }

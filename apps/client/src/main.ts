@@ -3,6 +3,8 @@ import {
   TICK_MS,
   cents,
   formatUsd,
+  BodyTracker,
+  type OrbView,
   type PelletView,
   type ServerControl,
   type SnakeView,
@@ -58,6 +60,8 @@ let seq = 0;
 let lastClientTick = performance.now();
 let lastSnap: Snapshot | null = null;
 let lastPellets: PelletView[] = [];
+let lastOrbs: OrbView[] = [];
+const tracker = new BodyTracker();
 let divSamples: number[] = [];
 let camX = 0;
 let camY = 0;
@@ -84,6 +88,9 @@ const net = new Net(
 );
 
 function connect(): void {
+  // The server resends every body as a keyframe after (re)connecting.
+  tracker.clear();
+  interp.clear();
   net.connect(nameInput.value || 'Anonymous', sessionStorage.getItem('token'));
 }
 
@@ -143,10 +150,7 @@ function handleControl(m: ServerControl): void {
       death.hidden = false;
       break;
     }
-    case 'roster':
-      for (const a of m.add) names.set(a.id, a.name);
-      for (const r of m.remove) names.delete(r);
-      break;
+
     case 'kicked':
       kicked = true;
       showNotice(
@@ -171,10 +175,14 @@ function handleControl(m: ServerControl): void {
 function handleSnapshot(s: Snapshot, at: number): void {
   lastSnap = s;
   if (s.pellets) lastPellets = s.pellets;
-  interp.push(s, at);
+  if (s.orbs) lastOrbs = s.orbs;
+  // v2 snapshots carry head-only deltas between keyframes; rebuild full bodies.
+  const views = tracker.apply(s.snakes);
+  for (const v of views) if (v.name) names.set(v.id, v.name);
+  interp.push({ tick: s.tick, wallRadius: s.wallRadius, snakes: views }, at);
   if (s.selfId !== 0) {
     selfId = s.selfId;
-    const own = s.snakes.find((x) => x.id === s.selfId);
+    const own = views.find((x) => x.id === s.selfId);
     if (own) {
       const d = predictor.reconcile(own, s.ackSeq);
       if (d >= 0) divSamples.push(d);
@@ -239,7 +247,7 @@ function frame(now: number): void {
     snakes,
     selfId,
     pellets: lastPellets,
-    orbs: snap?.orbs ?? [],
+    orbs: lastOrbs,
     names,
     now,
   });
@@ -248,8 +256,8 @@ function frame(now: number): void {
   overlay.textContent =
     `rtt ${net.rttMs.toFixed(0)}ms${lagMs ? ` (+${lagMs * 2} sim)` : ''} | ` +
     `div ${div.toFixed(1)}px ≈ ${(div / pxPerMs).toFixed(0)}ms | ` +
-    `srv tick ${((snap?.tickCost ?? 0) / 10).toFixed(1)}ms | ` +
-    `snakes ${snap?.snakes.length ?? 0} pellets ${lastPellets.length} gold ${snap?.orbs.length ?? 0}`;
+    `srv tick ${((lastSnap?.tickCost ?? 0) / 10).toFixed(1)}ms | ` +
+    `snakes ${snap?.snakes.length ?? 0} pellets ${lastPellets.length} gold ${lastOrbs.length}`;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

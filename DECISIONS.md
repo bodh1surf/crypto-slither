@@ -208,3 +208,34 @@ Replays are NDJSON files in `REPLAY_DIR`, one per arena per UTC hour, deleted af
 - **Payout feed:** `GET /api/payouts` is the public payout feed: settled withdrawals with amount, transaction hash and time, and no account details.
 - **Dev credit:** `pnpm dev:credit <email> <dollars>` credits play-test dollars locally while the devnet faucet needs a human. It refuses to run unless the database is local, `NODE_ENV=development` and the cluster is devnet. The credit is booked as owner capital, so the ledger balances, but reserves show it as unbacked.
 - **Acceptance:** the spec's "10 consecutive clean deposit, play, cashout, withdraw cycles with no manual intervention" passes as an automated test against real Postgres and a deterministic fake chain (`paid.test.ts`). It ends with a zero trial balance in both currencies, reserves ≥ 1.0 and no failure alerts. The same run on real devnet is still to do: it needs a funded payer and hot wallet.
+
+## 2026-11-25: Phase 6 (load test): protocol v2 and measurements
+
+- **Protocol v2 (delta bodies):**
+  - Every snake record carries its float32 head, mass, angle, value, flags and segment count.
+  - The full body (int16 points) and the name are sent only as a keyframe: on first sight, on re-entering view, and every 20 ticks (1 s).
+  - Between keyframes the client rebuilds bodies with the same `followChain` the server's `stepSnake` runs, then resizes to the server's exact segment count. A test checks the rebuild stays within int16 rounding of the server body.
+  - Safe because WebSocket runs over TCP (ordered, lossless).
+- **Pellets and orbs:**
+  - Both are int16-quantized and pre-encoded per 512 px cell; a cell is re-encoded only when it changes.
+  - Pellets are resent every 6 ticks and orbs every 3, staggered per player so there's no fan-out spike.
+  - Orb ids are no longer sent, since the client never used them.
+- **Interest box:** cell-aligned, with a half-size of at least 1,200 px. The minimum client zoom is now 0.8 to match.
+- **Roster broadcasts removed:** every spawn and death used to send JSON to every player, which was O(players) messages per event and about 32% of server CPU at 300 bots. Names now travel in keyframes.
+- **Rate limits:** the HTTP rate limiter no longer counts `/ws` upgrades, which have their own connect limiter. Before this, more than 300 connections a minute from one IP were wrongly refused.
+- **Spawn:** spawn rules now query only nearby bodies through the grid (radius 1,400; clearance capped at 1,200). Snakes spawned since the last grid rebuild are included, which fixed overlapping spawns.
+- **In-process benchmark at 1,000 players (`tools/bench-arena.ts`):**
+
+  | Metric           | Before     | After       |
+  | ---------------- | ---------- | ----------- |
+  | Tick p50         | 102 ms     | about 38 ms |
+  | Steady p99       | 450–525 ms | about 50 ms |
+  | Bytes per player | 359 KB/s   | 48 KB/s     |
+
+  Start-up, with all 1,000 snakes spawning at once, still spikes to about 450 ms.
+
+- **Networked (`pnpm bot-army`, server and bots on this Windows machine):**
+  - 200 bots: p50 18 ms, p99 under 50 ms, no drops.
+  - 677 bots: p50 70 ms. The event loop is saturated by per-message socket writes (`writev` was 42% of server CPU at 300 bots), and new connections start being refused.
+  - The 1,000-bot gate (p99 < 50 ms) does not pass on the `ws` transport on this machine.
+- **Next step, blocked on an owner decision:** swap the game socket to uWebSockets.js (as anticipated above), or reduce per-player send rate. uWS isn't published on npm, and installing it from GitHub was refused by the session's permission check.

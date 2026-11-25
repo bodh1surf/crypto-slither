@@ -10,7 +10,7 @@ import { randomBytes } from 'node:crypto';
 import type { ServerControl } from '@arena/shared';
 
 export interface Connection {
-  sendBinary(data: ArrayBuffer): void;
+  sendBinary(data: Uint8Array): void;
   sendJson(msg: ServerControl): void;
   close(code: number, reason: string): void;
   readonly ip: string;

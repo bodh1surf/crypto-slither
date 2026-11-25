@@ -4,11 +4,18 @@
  * Snapshot times come from the server tick, mapped to local time with a
  * jitter-tolerant offset estimate.
  */
-import { INTERP_DELAY_MS, TICK_MS, type Snapshot, type SnakeView } from '@arena/shared';
+import { INTERP_DELAY_MS, TICK_MS, type SnakeView } from '@arena/shared';
+
+/** A snapshot after body reconstruction: what interpolation and rendering need. */
+export interface Frame {
+  tick: number;
+  wallRadius: number;
+  snakes: SnakeView[];
+}
 
 interface Timed {
   t: number; // server time in ms (tick * TICK_MS)
-  snap: Snapshot;
+  snap: Frame;
 }
 
 export class Interpolator {
@@ -16,7 +23,7 @@ export class Interpolator {
   /** serverTime - localTime, tracked toward the earliest arrival. */
   private offset: number | null = null;
 
-  push(snap: Snapshot, localNow: number): void {
+  push(snap: Frame, localNow: number): void {
     const t = snap.tick * TICK_MS;
     const off = t - localNow;
     // Take the largest offset seen (least-delayed packet), relaxing slowly so drift is followed.
@@ -25,7 +32,7 @@ export class Interpolator {
     if (this.buf.length > 40) this.buf.shift();
   }
 
-  get latest(): Snapshot | null {
+  get latest(): Frame | null {
     return this.buf.at(-1)?.snap ?? null;
   }
 

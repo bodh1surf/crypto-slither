@@ -4,3 +4,4 @@ export * from './money.js';
 export * from './protocol.js';
 export * from './sim.js';
 export * from './tiers.js';
+export * from './bodies.js';

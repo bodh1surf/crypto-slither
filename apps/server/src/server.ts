@@ -56,7 +56,12 @@ export async function buildApp(deps: AppDeps): Promise<App> {
   fastify.addHook('onRoute', (opts) => {
     opts.logLevel ??= 'warn';
   });
-  await fastify.register(rateLimit, { max: config.RL_HTTP_PER_MIN, timeWindow: '1 minute' });
+  await fastify.register(rateLimit, {
+    max: config.RL_HTTP_PER_MIN,
+    timeWindow: '1 minute',
+    // WebSocket upgrades have their own connect limiter (RL_WS_CONNECT_PER_MIN); don't count them twice.
+    allowList: (req) => req.url === '/ws',
+  });
   await fastify.register(websocket, { options: { maxPayload: 1024 } });
 
   fastify.addHook('onSend', async (req, reply) => {
