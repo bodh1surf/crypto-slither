@@ -197,11 +197,13 @@ async function runCoordinator(): Promise<void> {
   const startedAt = Date.now();
 
   if (!url) {
-    url = `ws://127.0.0.1:${port}/ws`;
+    url = `ws://127.0.0.1:${port + 1}/ws`; // uWebSockets.js game port
     server = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/index.ts'], {
       env: {
         ...process.env,
         PORT: String(port),
+        GAME_PORT: String(port + 1),
+        GAME_TRANSPORT: 'uws',
         LOG_LEVEL: 'info',
         ARENA_SEED: '424242',
         REPLAY_DIR: './data/loadtest-replays',

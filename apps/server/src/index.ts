@@ -19,6 +19,7 @@ import { buildApp } from './server.js';
 import { startBank, type Bank } from './bank.js';
 import { ArenaStateStore } from './game/arenaState.js';
 import { flagsFrom } from './flags.js';
+import { startUwsTransport, type UwsTransport } from './net/uwsTransport.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -76,6 +77,15 @@ async function main(): Promise<void> {
       : {}),
   });
   await app.fastify.listen({ host: config.HOST, port: config.PORT });
+  const uws: UwsTransport | null =
+    config.GAME_TRANSPORT === 'uws'
+      ? await startUwsTransport(app.gameDeps, {
+          host: config.HOST,
+          port: config.GAME_PORT,
+          trustProxy: true,
+          log,
+        })
+      : null;
   loop.start();
 
   const statsTimer = setInterval(() => {
@@ -101,6 +111,7 @@ async function main(): Promise<void> {
     state?.save(arena, true);
     log.warn({ refunded, audit: arena.audit() }, 'arena drained');
     await replay.flush();
+    uws?.close();
     await app.fastify.close(); // closes remaining sockets
     await bank?.stop();
     log.warn('shutdown complete');

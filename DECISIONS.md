@@ -239,3 +239,12 @@ Replays are NDJSON files in `REPLAY_DIR`, one per arena per UTC hour, deleted af
   - 677 bots: p50 70 ms. The event loop is saturated by per-message socket writes (`writev` was 42% of server CPU at 300 bots), and new connections start being refused.
   - The 1,000-bot gate (p99 < 50 ms) does not pass on the `ws` transport on this machine.
 - **Next step, blocked on an owner decision:** swap the game socket to uWebSockets.js (as anticipated above), or reduce per-player send rate. uWS isn't published on npm, and installing it from GitHub was refused by the session's permission check.
+- **2026-11-25 update:** the owner approved uWebSockets.js (v20.72.0, from GitHub).
+  - **How it's wired:**
+    - The game socket runs on uWS on `GAME_PORT` (default 8081), via `GAME_TRANSPORT=uws`, the default.
+    - Fastify keeps HTTP, and the `ws` route stays on the HTTP port for tests and as a fallback.
+    - Both transports share one connection handler (`net/gameSocket.ts`).
+    - Inputs from attached players are handled synchronously on the hot path.
+    - Slow clients (over 256 KB queued) skip snapshots and resync from the next keyframe.
+    - The Docker base is now Debian slim, because uWS ships glibc binaries.
+  - **Result on this Windows machine:** at 600 bots, 31% of server CPU is the native send inside uWS, the per-message loopback TCP write the OS charges (about 20–25 µs here). With 1,000 bots × 20 snapshots/s that alone is about 50% of a core, so the 1,000-bot gate still fails here (p50 about 64 ms). This is a Windows syscall cost rather than a library cost; Linux loopback writes are several times cheaper. Running the gate on Linux, as production will be, is the next step.

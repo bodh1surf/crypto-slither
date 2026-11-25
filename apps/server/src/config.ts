@@ -11,6 +11,9 @@ const schema = z.object({
   HOST: z.string().default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+  /** Game socket transport: uWebSockets.js on GAME_PORT (production) or `ws` on PORT/ws only. */
+  GAME_TRANSPORT: z.enum(['uws', 'ws']).default('uws'),
+  GAME_PORT: z.coerce.number().int().min(0).max(65535).default(8081),
   /** Allowed browser origins for the WebSocket, comma separated. Empty = any (dev only). */
   CORS_ORIGINS: z.string().default(''),
 

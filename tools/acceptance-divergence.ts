@@ -26,6 +26,8 @@ async function main(): Promise<void> {
     env: {
       ...process.env,
       PORT: String(PORT),
+      GAME_PORT: String(PORT + 1),
+      GAME_TRANSPORT: 'uws',
       LOG_LEVEL: 'warn',
       ARENA_SEED: '42',
       REPLAY_DIR: './data/ci-replays',
@@ -50,7 +52,7 @@ async function main(): Promise<void> {
           '--seconds',
           '20',
           '--url',
-          `ws://127.0.0.1:${PORT}/ws`,
+          `ws://127.0.0.1:${PORT + 1}/ws`,
         ],
         { stdio: 'inherit' },
       );
