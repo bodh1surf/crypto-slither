@@ -1,0 +1,53 @@
+# Snake Arena
+
+A server-authoritative multiplayer snake arena: skill-based, player versus player.
+
+## Layout
+
+| Path              | What                                                                                                                                                           |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/shared` | Constants, wire protocol, deterministic movement (`stepSnake`), seeded chance (`chance.ts`) and money primitives (`money.ts`). Used by both client and server. |
+| `apps/server`     | A long-lived Fastify + WebSocket server running the 20 Hz authoritative tick loop.                                                                             |
+| `apps/client`     | Vite + Canvas2D browser client with prediction, reconciliation and interpolation. Never imports server code.                                                   |
+| `tools`           | Headless clients for acceptance and load checks.                                                                                                               |
+| `DECISIONS.md`    | Every choice the spec left open, and the assumptions made.                                                                                                     |
+| `docs/CHANCE.md`  | Every random element in the game.                                                                                                                              |
+
+## Develop
+
+```powershell
+pnpm install
+pnpm dev
+```
+
+`pnpm dev` starts the server on `:8080` and the client on `:5173`. Open two browser windows at http://localhost:5173 to play against yourself.
+
+Add `?lag=50` to the URL to simulate 50 ms of latency each way.
+
+## Check
+
+```powershell
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm acceptance:divergence
+```
+
+`pnpm acceptance:divergence` boots a server and runs two headless clients with 50 ms lag and 40 ms jitter. It fails unless p95 perceived divergence is under 100 ms.
+
+To run headless bots against a server that is already running:
+
+```powershell
+pnpm bots --clients 200 --seconds 120
+```
+
+## Configuration
+
+All configuration is environment variables; see `.env.example`. Features that have not launched are behind `FLAG_*` variables, and all of them default to off.
+
+## Status
+
+- **Built:**
+  - phases 1 and 2: tick loop, movement, food, collision, growth, gold, disconnect grace, one session per account, graceful shutdown
+- **In progress:** phase 3: wall, spawn and protection.
+- **Not started:** money (accounts, ledger, Solana devnet, cashout, withdrawals) is phases 4 and 5.

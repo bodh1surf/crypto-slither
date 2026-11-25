@@ -1,0 +1,196 @@
+/**
+ * Canvas2D renderer. Draws what the server says exists; the client never
+ * decides positions of anything but its own predicted head.
+ */
+import {
+  SNAKE_FLAG,
+  bodyRadiusForMass,
+  cents,
+  formatUsd,
+  type OrbView,
+  type PelletView,
+  type SnakeView,
+} from '@arena/shared';
+
+export interface Scene {
+  camX: number;
+  camY: number;
+  zoom: number;
+  wallRadius: number;
+  snakes: SnakeView[];
+  selfId: number;
+  pellets: PelletView[];
+  orbs: OrbView[];
+  names: Map<number, string>;
+  now: number;
+}
+
+const hueFor = (id: number): number => (id * 137.508) % 360;
+
+export class Renderer {
+  private readonly ctx: CanvasRenderingContext2D;
+  private w = 0;
+  private h = 0;
+  private dpr = 1;
+
+  constructor(private readonly canvas: HTMLCanvasElement) {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D unavailable');
+    this.ctx = ctx;
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+  }
+
+  private resize(): void {
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.w = this.canvas.clientWidth;
+    this.h = this.canvas.clientHeight;
+    this.canvas.width = Math.floor(this.w * this.dpr);
+    this.canvas.height = Math.floor(this.h * this.dpr);
+  }
+
+  draw(s: Scene): void {
+    const { ctx } = this;
+    const scale = s.zoom * Math.min(1, Math.max(0.6, Math.min(this.w, this.h) / 900));
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = '#0b0f17';
+    ctx.fillRect(0, 0, this.w, this.h);
+
+    ctx.save();
+    ctx.translate(this.w / 2, this.h / 2);
+    ctx.scale(scale, scale);
+    ctx.translate(-s.camX, -s.camY);
+
+    this.drawGrid(s, scale);
+    this.drawWall(s);
+
+    for (const p of s.pellets) {
+      ctx.fillStyle = `hsl(${(Math.abs(p.x * 7 + p.y * 13) % 360).toFixed(0)} 70% 60%)`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 3 + p.mass, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    for (const o of s.orbs) {
+      const r = 6 + Math.min(10, Math.sqrt(Number(o.valueCents)) * 1.5);
+      ctx.fillStyle = '#f5c542';
+      ctx.shadowColor = '#f5c542';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+
+    // Draw others first, self on top.
+    const ordered = [...s.snakes].sort(
+      (a, b) => (a.id === s.selfId ? 1 : 0) - (b.id === s.selfId ? 1 : 0),
+    );
+    for (const sn of ordered) this.drawSnake(sn, s);
+
+    ctx.restore();
+  }
+
+  private drawGrid(s: Scene, scale: number): void {
+    const { ctx } = this;
+    const step = 80;
+    const halfW = this.w / 2 / scale;
+    const halfH = this.h / 2 / scale;
+    const x0 = Math.floor((s.camX - halfW) / step) * step;
+    const y0 = Math.floor((s.camY - halfH) / step) * step;
+    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+    ctx.lineWidth = 1 / scale;
+    ctx.beginPath();
+    for (let x = x0; x < s.camX + halfW; x += step) {
+      ctx.moveTo(x, s.camY - halfH);
+      ctx.lineTo(x, s.camY + halfH);
+    }
+    for (let y = y0; y < s.camY + halfH; y += step) {
+      ctx.moveTo(s.camX - halfW, y);
+      ctx.lineTo(s.camX + halfW, y);
+    }
+    ctx.stroke();
+  }
+
+  private drawWall(s: Scene): void {
+    const { ctx } = this;
+    // Darken outside the wall.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(s.camX - 1e5, s.camY - 1e5, 2e5, 2e5);
+    ctx.arc(0, 0, s.wallRadius, 0, Math.PI * 2, true);
+    ctx.fillStyle = 'rgba(120, 10, 20, 0.35)';
+    ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = '#ff3b4e';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(0, 0, s.wallRadius, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  private drawSnake(sn: SnakeView, s: Scene): void {
+    const { ctx } = this;
+    const pts = sn.points;
+    const n = pts.length >> 1;
+    if (n === 0) return;
+    const r = bodyRadiusForMass(sn.mass);
+    const hue = hueFor(sn.id);
+    const prot = (sn.flags & SNAKE_FLAG.protected) !== 0;
+    const alpha = prot
+      ? 0.35 + 0.25 * Math.sin(s.now / 80)
+      : (sn.flags & SNAKE_FLAG.disconnected) !== 0
+        ? 0.5
+        : 1;
+
+    ctx.globalAlpha = alpha;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if ((sn.flags & SNAKE_FLAG.boosting) !== 0) {
+      ctx.shadowColor = `hsl(${hue} 90% 60%)`;
+      ctx.shadowBlur = 20;
+    }
+    ctx.strokeStyle = `hsl(${hue} 70% 45%)`;
+    ctx.lineWidth = r * 2;
+    ctx.beginPath();
+    ctx.moveTo(pts[0] as number, pts[1] as number);
+    for (let i = 1; i < n; i++) ctx.lineTo(pts[i * 2] as number, pts[i * 2 + 1] as number);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = `hsl(${hue} 75% 60%)`;
+    ctx.lineWidth = r * 1.2;
+    ctx.stroke();
+
+    // Head and eyes.
+    const hx = pts[0] as number;
+    const hy = pts[1] as number;
+    ctx.fillStyle = `hsl(${hue} 75% 62%)`;
+    ctx.beginPath();
+    ctx.arc(hx, hy, r * 1.05, 0, Math.PI * 2);
+    ctx.fill();
+    const ex = Math.cos(sn.angle);
+    const ey = Math.sin(sn.angle);
+    for (const side of [-1, 1]) {
+      const px = hx + ex * r * 0.4 - ey * side * r * 0.45;
+      const py = hy + ey * r * 0.4 + ex * side * r * 0.45;
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(px, py, r * 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#111';
+      ctx.beginPath();
+      ctx.arc(px + ex * r * 0.1, py + ey * r * 0.1, r * 0.15, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Gross carried value above the snake, visible to everyone in view.
+    ctx.font = 'bold 18px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f5c542';
+    ctx.fillText(formatUsd(cents(sn.valueCents)), hx, hy - r - 26);
+    ctx.font = '13px system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.fillText(s.names.get(sn.id) ?? '', hx, hy - r - 10);
+  }
+}

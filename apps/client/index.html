@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta
+      name="description"
+      content="Skill-based, player versus player snake arena. No random draw."
+    />
+    <title>Snake Arena</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: system-ui, sans-serif;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100dvh;
+        overflow: hidden;
+        background: #0b0f17;
+        color: #e8ecf3;
+      }
+      #game {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100dvh;
+        display: block;
+        cursor: crosshair;
+      }
+      .panel {
+        position: fixed;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        background: rgba(15, 20, 32, 0.92);
+        border: 1px solid #263048;
+        border-radius: 14px;
+        padding: 28px 32px;
+        min-width: 300px;
+        text-align: center;
+        box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+      }
+      .panel h1 {
+        margin: 0 0 6px;
+        font-size: 28px;
+      }
+      .panel p {
+        margin: 6px 0 16px;
+        color: #9aa6bd;
+      }
+      input {
+        font-size: 18px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        border: 1px solid #334;
+        background: #111827;
+        color: #fff;
+        width: 220px;
+      }
+      button {
+        font-size: 18px;
+        padding: 10px 26px;
+        border-radius: 8px;
+        border: 0;
+        background: #f5c542;
+        color: #1a1300;
+        font-weight: 700;
+        cursor: pointer;
+        margin-top: 12px;
+      }
+      button:hover {
+        filter: brightness(1.1);
+      }
+      #deathValue {
+        color: #6b7280;
+      }
+      #debug {
+        position: fixed;
+        left: 8px;
+        bottom: 6px;
+        font:
+          12px ui-monospace,
+          monospace;
+        color: #7c8aa5;
+        pointer-events: none;
+      }
+      #notice {
+        position: fixed;
+        top: 12px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: #3b1d25;
+        border: 1px solid #7a2c3c;
+        padding: 8px 14px;
+        border-radius: 8px;
+      }
+      footer {
+        position: fixed;
+        right: 8px;
+        bottom: 6px;
+        font-size: 11px;
+        color: #4b5568;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div id="menu" class="panel">
+      <h1>Snake Arena</h1>
+      <p id="tagline"></p>
+      <input id="name" maxlength="16" autocomplete="off" /><br />
+      <button id="play"></button>
+      <p id="controls" style="font-size: 13px"></p>
+    </div>
+    <div id="death" class="panel" hidden>
+      <h1 id="deathMsg"></h1>
+      <p id="deathValue"></p>
+      <button id="again"></button>
+    </div>
+    <div id="notice" hidden></div>
+    <div id="debug"></div>
+    <footer>Practice build: play value only, no real money.</footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
