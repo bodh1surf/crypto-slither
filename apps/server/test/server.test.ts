@@ -103,7 +103,9 @@ describe('websocket server', () => {
     for (let i = 0; i < 3; i++) arena!.tick();
     await new Promise((r) => setTimeout(r, 100));
     const last = a.snaps.at(-1)!;
-    expect(last.snakes.length).toBe(2);
+    // Both alive; each client sees at least itself (the other only when within interest range).
+    expect(arena!.snakes.size).toBe(2);
+    expect(last.snakes.some((s) => s.id === last.selfId)).toBe(true);
     expect(last.ackSeq).toBe(1);
     a.ws.close();
     b.ws.close();

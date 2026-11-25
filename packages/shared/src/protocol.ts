@@ -83,9 +83,12 @@ export interface Snapshot {
   /** Server tick duration in tenths of a ms (debug overlay). */
   tickCost: number;
   snakes: SnakeView[];
-  pellets: PelletView[];
+  /** null = unchanged since the previous snapshot that carried pellets. */
+  pellets: PelletView[] | null;
   orbs: OrbView[];
 }
+
+const PELLETS_UNCHANGED = 0xffff;
 
 const U32_MAX = 0xffffffffn;
 
@@ -97,7 +100,7 @@ function centsToU32(v: bigint): number {
 export function encodeSnapshot(s: Snapshot): ArrayBuffer {
   let size = 1 + 4 + 4 + 2 + 4 + 2 + 2 + 2 + 2;
   for (const sn of s.snakes) size += 2 + 1 + 4 + 4 + 4 + 2 + sn.points.length * 4;
-  size += s.pellets.length * 9 + s.orbs.length * 16;
+  size += (s.pellets?.length ?? 0) * 9 + s.orbs.length * 16;
   const buf = new ArrayBuffer(size);
   const dv = new DataView(buf);
   let o = 0;
@@ -115,7 +118,8 @@ export function encodeSnapshot(s: Snapshot): ArrayBuffer {
   o += 2;
   dv.setUint16(o, s.snakes.length, true);
   o += 2;
-  dv.setUint16(o, s.pellets.length, true);
+  if (s.pellets && s.pellets.length >= PELLETS_UNCHANGED) throw new RangeError('too many pellets');
+  dv.setUint16(o, s.pellets ? s.pellets.length : PELLETS_UNCHANGED, true);
   o += 2;
   dv.setUint16(o, s.orbs.length, true);
   o += 2;
@@ -138,7 +142,7 @@ export function encodeSnapshot(s: Snapshot): ArrayBuffer {
       o += 4;
     }
   }
-  for (const p of s.pellets) {
+  for (const p of s.pellets ?? []) {
     dv.setFloat32(o, p.x, true);
     dv.setFloat32(o + 4, p.y, true);
     dv.setUint8(o + 8, p.mass);
@@ -190,8 +194,8 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot | null {
     }
     snakes.push({ id, flags, mass, angle, valueCents, points });
   }
-  const pellets: PelletView[] = [];
-  for (let k = 0; k < np; k++) {
+  const pellets: PelletView[] | null = np === PELLETS_UNCHANGED ? null : [];
+  for (let k = 0; pellets && k < np; k++) {
     pellets.push({
       x: dv.getFloat32(o, true),
       y: dv.getFloat32(o + 4, true),

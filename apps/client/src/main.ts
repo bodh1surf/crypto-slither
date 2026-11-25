@@ -3,6 +3,7 @@ import {
   TICK_MS,
   cents,
   formatUsd,
+  type PelletView,
   type ServerControl,
   type SnakeView,
   type Snapshot,
@@ -53,6 +54,7 @@ let selfId = 0;
 let seq = 0;
 let lastClientTick = performance.now();
 let lastSnap: Snapshot | null = null;
+let lastPellets: PelletView[] = [];
 let divSamples: number[] = [];
 let camX = 0;
 let camY = 0;
@@ -139,6 +141,7 @@ function handleControl(m: ServerControl): void {
 
 function handleSnapshot(s: Snapshot, at: number): void {
   lastSnap = s;
+  if (s.pellets) lastPellets = s.pellets;
   interp.push(s, at);
   if (s.selfId !== 0) {
     selfId = s.selfId;
@@ -200,7 +203,7 @@ function frame(now: number): void {
     wallRadius: snap?.wallRadius ?? 0,
     snakes,
     selfId,
-    pellets: snap?.pellets ?? [],
+    pellets: lastPellets,
     orbs: snap?.orbs ?? [],
     names,
     now,
@@ -211,7 +214,7 @@ function frame(now: number): void {
     `rtt ${net.rttMs.toFixed(0)}ms${lagMs ? ` (+${lagMs * 2} sim)` : ''} | ` +
     `div ${div.toFixed(1)}px ≈ ${(div / pxPerMs).toFixed(0)}ms | ` +
     `srv tick ${((snap?.tickCost ?? 0) / 10).toFixed(1)}ms | ` +
-    `snakes ${snap?.snakes.length ?? 0} pellets ${snap?.pellets.length ?? 0} gold ${snap?.orbs.length ?? 0}`;
+    `snakes ${snap?.snakes.length ?? 0} pellets ${lastPellets.length} gold ${snap?.orbs.length ?? 0}`;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

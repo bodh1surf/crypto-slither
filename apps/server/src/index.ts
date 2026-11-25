@@ -38,7 +38,7 @@ async function main(): Promise<void> {
   loop.start();
 
   const statsTimer = setInterval(() => {
-    log.info({ tick: loop.histogram.flush(), ...arena.stats() }, 'tick stats');
+    log.info({ ...arena.stats(), tickHist: loop.histogram.flush() }, 'tick stats');
   }, 10_000);
 
   let shuttingDown = false;

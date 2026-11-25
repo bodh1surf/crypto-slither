@@ -161,6 +161,20 @@ describe('protocol', () => {
     expect(out?.orbs[0]).toEqual({ id: 9, x: 5, y: 6, valueCents: 7n });
   });
 
+  it('encodes "pellets unchanged" as null', () => {
+    const snap: Snapshot = {
+      tick: 1,
+      ackSeq: 0,
+      selfId: 0,
+      wallRadius: 1,
+      tickCost: 0,
+      snakes: [],
+      pellets: null,
+      orbs: [],
+    };
+    expect(decodeSnapshot(new Uint8Array(encodeSnapshot(snap)))?.pellets).toBeNull();
+  });
+
   it('validates control messages', () => {
     expect(parseClientControl('not json')).toBeNull();
     expect(parseClientControl('{"t":"hello","v":1,"name":"bob"}')).toEqual({
