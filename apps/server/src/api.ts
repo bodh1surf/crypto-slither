@@ -1,0 +1,248 @@
+/**
+ * HTTP API for accounts, Terms, wallet and the public trust surface.
+ * Registered only when a database is configured.
+ */
+import { timingSafeEqual } from 'node:crypto';
+import cookie from '@fastify/cookie';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { formatSol, lamports } from '@arena/shared';
+import {
+  AuthError,
+  acceptedTermsVersion,
+  createSession,
+  login,
+  recordTermsAcceptance,
+  resolveSession,
+  revokeSession,
+  signup,
+  type SessionAccount,
+} from './auth/accounts.js';
+import type { TermsDoc } from './auth/terms.js';
+import type { Config } from './config.js';
+import type { Db } from './db/db.js';
+import { playerBalanceCents } from './ledger/ledger.js';
+import type { RateLimiter } from './net/rateLimit.js';
+import type { Custody } from './solana/custody.js';
+import { extractSignatures, type DepositService } from './solana/deposits.js';
+
+export const SESSION_COOKIE = 'sid';
+
+export interface ApiDeps {
+  config: Config;
+  db: Db;
+  terms: TermsDoc;
+  deposits: DepositService;
+  custody: Custody;
+  limiters: { auth: RateLimiter; depositAddr: RateLimiter };
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    account: SessionAccount | null;
+  }
+}
+
+function secretEquals(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+const str = (v: unknown, max = 300): string => (typeof v === 'string' ? v.slice(0, max) : '');
+
+export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<void> {
+  const { config, db, terms } = d;
+  const secure = config.COOKIE_SECURE ?? config.NODE_ENV !== 'development';
+  const origins = config.CORS_ORIGINS.split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  await app.register(cookie);
+  app.decorateRequest('account', null);
+
+  app.addHook('preHandler', async (req) => {
+    req.account = await resolveSession(db, req.cookies[SESSION_COOKIE]);
+  });
+
+  // CSRF: state-changing requests must come from an allowed origin (cookies are SameSite=Lax too).
+  app.addHook('preHandler', async (req, reply) => {
+    if (req.method === 'GET' || req.url.startsWith('/webhooks/')) return;
+    const origin = req.headers.origin;
+    if (origins.length > 0 && (!origin || !origins.includes(origin))) {
+      return reply.code(403).send({ error: 'bad_origin' });
+    }
+    return undefined;
+  });
+
+  const requireAccount = (req: FastifyRequest, reply: FastifyReply): SessionAccount | null => {
+    if (!req.account) {
+      void reply.code(401).send({ error: 'not_signed_in' });
+      return null;
+    }
+    return req.account;
+  };
+
+  const setSession = (reply: FastifyReply, token: string): void => {
+    void reply.setCookie(SESSION_COOKIE, token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure,
+      path: '/',
+      maxAge: config.SESSION_TTL_DAYS * 86400,
+    });
+  };
+
+  const authError = (reply: FastifyReply, err: unknown): FastifyReply => {
+    if (err instanceof AuthError)
+      return reply.code(400).send({ error: err.code, message: err.message });
+    throw err;
+  };
+
+  // ------------------------------------------------------------- terms
+  app.get('/api/terms', async () => ({
+    version: terms.version,
+    hash: terms.hash,
+    markdown: terms.markdown,
+  }));
+
+  app.post('/api/terms/accept', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    if (b['version'] !== terms.version || b['hash'] !== terms.hash || b['accepted'] !== true) {
+      return reply.code(400).send({ error: 'terms_outdated' });
+    }
+    await recordTermsAcceptance(
+      db,
+      acc.accountId,
+      terms,
+      req.ip,
+      req.headers['user-agent'] ?? null,
+    );
+    return { ok: true };
+  });
+
+  // -------------------------------------------------------------- auth
+  app.post('/api/auth/signup', async (req, reply) => {
+    if (!(await d.limiters.auth.take(`auth:${req.ip}`)))
+      return reply.code(429).send({ error: 'rate_limited' });
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      const id = await signup(db, terms, {
+        email: str(b['email']),
+        password: str(b['password'], 200),
+        displayName: str(b['displayName'], 40),
+        ageConfirmed: b['ageConfirmed'] === true,
+        termsAccepted: b['termsAccepted'] === true,
+        termsVersion: typeof b['termsVersion'] === 'number' ? b['termsVersion'] : -1,
+        termsHash: str(b['termsHash'], 100),
+        ip: req.ip,
+        userAgent: req.headers['user-agent'] ?? null,
+      });
+      setSession(reply, await createSession(db, id, req.ip, config.SESSION_TTL_DAYS));
+      return { ok: true };
+    } catch (err) {
+      return authError(reply, err);
+    }
+  });
+
+  app.post('/api/auth/login', async (req, reply) => {
+    if (!(await d.limiters.auth.take(`auth:${req.ip}`)))
+      return reply.code(429).send({ error: 'rate_limited' });
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      const id = await login(db, str(b['email']), str(b['password'], 200));
+      setSession(reply, await createSession(db, id, req.ip, config.SESSION_TTL_DAYS));
+      return { ok: true };
+    } catch (err) {
+      return authError(reply, err);
+    }
+  });
+
+  app.post('/api/auth/logout', async (req, reply) => {
+    const t = req.cookies[SESSION_COOKIE];
+    if (t) await revokeSession(db, t);
+    void reply.clearCookie(SESSION_COOKIE, { path: '/' });
+    return { ok: true };
+  });
+
+  app.get('/api/me', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    const [balance, accepted] = await Promise.all([
+      playerBalanceCents(db, acc.accountId),
+      acceptedTermsVersion(db, acc.accountId),
+    ]);
+    return {
+      accountId: acc.accountId.toString(),
+      displayName: acc.displayName,
+      balanceCents: balance.toString(),
+      termsAcceptedVersion: accepted,
+      termsCurrentVersion: terms.version,
+      needsTermsAcceptance: accepted !== terms.version,
+    };
+  });
+
+  // ------------------------------------------------------------ wallet
+  app.get('/api/wallet/deposit', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    if (!(await d.limiters.depositAddr.take(`dep:${acc.accountId.toString()}`))) {
+      return reply.code(429).send({ error: 'rate_limited' });
+    }
+    const info = await d.deposits.getOrCreateAddress(acc.accountId);
+    const label = encodeURIComponent('Snake Arena');
+    const message = encodeURIComponent('Deposit to your Snake Arena balance');
+    return {
+      address: info.address,
+      cluster: config.SOLANA_CLUSTER,
+      minDepositLamports: info.minDepositLamports.toString(),
+      minDepositDisplay: formatSol(info.minDepositLamports),
+      // Solana Pay transfer request: no amount, the player chooses in their wallet.
+      solanaPayUri: `solana:${info.address}?label=${label}&message=${message}`,
+    };
+  });
+
+  app.get('/api/wallet/deposits', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    const r = await db.query<{
+      signature: string;
+      amount_lamports: bigint;
+      status: string;
+      usd_cents: bigint | null;
+      detected_at: Date;
+    }>(
+      `SELECT signature, amount_lamports, status, usd_cents, detected_at FROM deposits
+        WHERE account_id = $1 ORDER BY detected_at DESC LIMIT 50`,
+      [acc.accountId.toString()],
+    );
+    return r.rows.map((x) => ({
+      signature: x.signature,
+      amount: formatSol(lamports(x.amount_lamports)),
+      status: x.status,
+      usdCents: x.usd_cents?.toString() ?? null,
+      at: x.detected_at.toISOString(),
+    }));
+  });
+
+  // ---------------------------------------------------- provider webhook
+  app.post('/webhooks/helius', { bodyLimit: 2 * 1024 * 1024 }, async (req, reply) => {
+    const secret = config.HELIUS_WEBHOOK_SECRET;
+    const auth = req.headers.authorization ?? '';
+    if (!secret || !secretEquals(auth, secret))
+      return reply.code(401).send({ error: 'unauthorized' });
+    const sigs = extractSignatures(req.body);
+    await d.deposits.enqueueSignatures(sigs);
+    return { queued: sigs.length };
+  });
+
+  // --------------------------------------------------- public trust surface
+  app.get('/api/reserves', async () => d.custody.reserves());
+  app.get('/api/trust', async () => ({
+    company: config.COMPANY_NAME,
+    address: config.COMPANY_ADDRESS,
+    hotWalletAddress: d.custody.hotAddress,
+    cluster: config.SOLANA_CLUSTER,
+    termsVersion: terms.version,
+  }));
+}

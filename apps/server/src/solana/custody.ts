@@ -1,0 +1,199 @@
+/**
+ * Custody controls:
+ *  - Sweep deposit addresses into the hot wallet once they hold at least the
+ *    threshold.
+ *  - Keep the hot wallet at or below HOT_WALLET_MAX_LIABILITY_BPS of total
+ *    liabilities; the excess goes to the cold wallet (public address only).
+ *  - Raise alerts on: reserves ratio below 0.9, hot wallet over cap with no
+ *    cold wallet configured, book vs chain balance mismatch, sudden hot drain.
+ */
+import { randomUUID } from 'node:crypto';
+import {
+  cents,
+  centsToLamportsFloor,
+  lamports,
+  lamportsToCentsFloor,
+  mulDivFloor,
+} from '@arena/shared';
+import type { AlertSink } from '../alerts.js';
+import type { Db } from '../db/db.js';
+import { L, balanceOf, reservesSnapshot, type PostingInput } from '../ledger/ledger.js';
+import type { Logger } from '../logger.js';
+import type { PriceFeed } from '../price/price.js';
+import type { Chain } from './chain.js';
+import type { KeyStore } from './keystore.js';
+import { ChainOutbox, type TransferRow } from './outbox.js';
+
+export interface CustodyConfig {
+  sweepThresholdLamports: bigint;
+  hotMaxLiabilityBps: bigint;
+  coldAddress: string | undefined;
+}
+
+/** Ledger postings for each kind of finalized transfer. Fee is paid by the source. */
+export function custodyPostings(row: TransferRow, fee: bigint): PostingInput[] {
+  const amt = row.amount_lamports;
+  const feeLegs: PostingInput[] =
+    fee > 0n ? [{ code: L.networkFees, currency: 'SOL', amount: fee }] : [];
+  switch (row.kind) {
+    case 'sweep_to_hot':
+      return [
+        { code: L.hot, currency: 'SOL', amount: amt },
+        ...feeLegs,
+        { code: L.custodyDeposits, currency: 'SOL', amount: -(amt + fee) },
+      ];
+    case 'hot_to_cold':
+      return [
+        { code: L.cold, currency: 'SOL', amount: amt },
+        ...feeLegs,
+        { code: L.hot, currency: 'SOL', amount: -(amt + fee) },
+      ];
+    case 'withdrawal':
+      throw new Error('withdrawal settlement is defined in phase 5');
+  }
+}
+
+export interface ReservesView {
+  cashLamports: string;
+  cashUsdCents: string | null;
+  liabilitiesCents: string;
+  /** cash / liabilities in basis points (10000 = 1.0). null when nothing is owed or no fresh price. */
+  ratioBps: string | null;
+  priceMicroUsd: string | null;
+  pricePublishTimeMs: number | null;
+  hotWalletAddress: string;
+}
+
+export class Custody {
+  private lastHotChain: bigint | null = null;
+
+  constructor(
+    private readonly d: {
+      db: Db;
+      chain: Chain;
+      keystore: KeyStore;
+      price: PriceFeed;
+      alerts: AlertSink;
+      log: Logger;
+      cfg: CustodyConfig;
+    },
+  ) {}
+
+  get hotAddress(): string {
+    return this.d.keystore.hotKeypair().publicKey.toBase58();
+  }
+
+  async reserves(): Promise<ReservesView> {
+    const r = await reservesSnapshot(this.d.db);
+    const q = this.d.price.fresh();
+    const cashUsd = q ? lamportsToCentsFloor(lamports(r.cashLamports), q.price) : null;
+    const ratio =
+      cashUsd !== null && r.liabilitiesCents > 0n
+        ? mulDivFloor(cashUsd, 10000n, r.liabilitiesCents)
+        : null;
+    return {
+      cashLamports: r.cashLamports.toString(),
+      cashUsdCents: cashUsd?.toString() ?? null,
+      liabilitiesCents: r.liabilitiesCents.toString(),
+      ratioBps: ratio?.toString() ?? null,
+      priceMicroUsd: q?.price.toString() ?? null,
+      pricePublishTimeMs: q?.publishTimeMs ?? null,
+      hotWalletAddress: this.hotAddress,
+    };
+  }
+
+  /** One custody pass: enqueue sweeps, rebalance hot->cold, check reserves and book/chain agreement. */
+  async run(): Promise<void> {
+    await this.enqueueSweeps();
+    await this.rebalanceHot();
+    await this.checkReserves();
+    await this.checkHotAgainstChain();
+  }
+
+  private async enqueueSweeps(): Promise<void> {
+    const addrs = await this.d.db.query<{ address: string }>(
+      `SELECT a.address FROM deposit_addresses a
+        WHERE NOT EXISTS (SELECT 1 FROM chain_transfers t WHERE t.from_address = a.address
+                            AND t.status IN ('pending', 'signed', 'broadcast', 'confirmed'))
+          AND EXISTS (SELECT 1 FROM deposits d WHERE d.address = a.address)`,
+    );
+    const fee = this.d.chain.transferFee();
+    for (const { address } of addrs.rows) {
+      const bal = await this.d.chain.getBalance(address);
+      if (bal < this.d.cfg.sweepThresholdLamports || bal <= fee) continue;
+      const amount = bal - fee; // empty the address; the source pays the fee
+      const correlationId = randomUUID();
+      const added = await ChainOutbox.enqueue(this.d.db, {
+        kind: 'sweep_to_hot',
+        idempotencyKey: `sweep:${address}:${bal.toString()}:${Math.floor(Date.now() / 3_600_000)}`,
+        correlationId,
+        from: address,
+        to: this.hotAddress,
+        lamports: amount,
+      });
+      if (added)
+        this.d.log.info({ correlationId, address, lamports: amount.toString() }, 'sweep enqueued');
+    }
+  }
+
+  private async rebalanceHot(): Promise<void> {
+    const q = this.d.price.fresh();
+    if (!q) return;
+    const { liabilitiesCents } = await reservesSnapshot(this.d.db);
+    const hot = await balanceOf(this.d.db, L.hot);
+    const capCents = mulDivFloor(liabilitiesCents, this.d.cfg.hotMaxLiabilityBps, 10000n);
+    const capLamports = centsToLamportsFloor(cents(capCents), q.price);
+    if (hot <= capLamports) return;
+    if (!this.d.cfg.coldAddress) {
+      this.d.alerts.raise('hot_over_cap', 'no-cold-wallet', { hotLamports: hot, capLamports });
+      return;
+    }
+    const open = await this.d.db.query(
+      `SELECT 1 FROM chain_transfers WHERE kind = 'hot_to_cold' AND status IN ('pending','signed','broadcast','confirmed')`,
+    );
+    if (open.rowCount) return;
+    // Move enough to bring the hot wallet down to 80% of the cap.
+    const target = mulDivFloor(capLamports, 8n, 10n);
+    const amount = hot - target - this.d.chain.transferFee();
+    if (amount <= 0n) return;
+    const correlationId = randomUUID();
+    await ChainOutbox.enqueue(this.d.db, {
+      kind: 'hot_to_cold',
+      idempotencyKey: `hot-to-cold:${correlationId}`,
+      correlationId,
+      from: this.hotAddress,
+      to: this.d.cfg.coldAddress,
+      lamports: amount,
+    });
+    this.d.log.info({ correlationId, lamports: amount.toString() }, 'hot->cold enqueued');
+  }
+
+  private async checkReserves(): Promise<void> {
+    const r = await this.reserves();
+    if (r.ratioBps !== null && BigInt(r.ratioBps) < 9000n) {
+      this.d.alerts.raise('reserves_low', 'ratio', { ...r });
+    }
+  }
+
+  /** Book (ledger) hot balance must match the chain, allowing for in-flight transfers. */
+  private async checkHotAgainstChain(): Promise<void> {
+    const inflight = await this.d.db.query(
+      `SELECT 1 FROM chain_transfers WHERE (from_address = $1 OR to_address = $1)
+          AND status IN ('signed','broadcast','confirmed')`,
+      [this.hotAddress],
+    );
+    if (inflight.rowCount) return;
+    const chainBal = await this.d.chain.getBalance(this.hotAddress);
+    const book = await balanceOf(this.d.db, L.hot);
+    if (chainBal < book) {
+      this.d.alerts.raise('book_chain_mismatch', 'hot', {
+        chainLamports: chainBal,
+        bookLamports: book,
+      });
+    }
+    if (this.lastHotChain !== null && this.lastHotChain > 0n && chainBal * 2n < this.lastHotChain) {
+      this.d.alerts.raise('hot_drain', 'hot', { previous: this.lastHotChain, now: chainBal });
+    }
+    this.lastHotChain = chainBal;
+  }
+}

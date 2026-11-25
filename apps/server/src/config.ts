@@ -24,6 +24,60 @@ const schema = z.object({
   RL_WS_CONNECT_PER_MIN: z.coerce.number().int().min(1).default(20),
   RL_HTTP_PER_MIN: z.coerce.number().int().min(1).default(300),
 
+  RL_DEPOSIT_ADDR_PER_MIN: z.coerce.number().int().min(1).default(5),
+  RL_AUTH_PER_MIN: z.coerce.number().int().min(1).default(10),
+  RL_WITHDRAW_PER_MIN: z.coerce.number().int().min(1).default(3),
+
+  // ---- Storage. Without DATABASE_URL the server runs guest play only (no money). ----
+  DATABASE_URL: z.string().url().optional(),
+  REDIS_URL: z.string().url().optional(),
+  MIGRATE_ON_BOOT: bool.default(true),
+
+  // ---- Accounts ----
+  SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
+  /** Secure cookies; defaults on outside development. */
+  COOKIE_SECURE: bool.optional(),
+  TERMS_DIR: z.string().default('./terms'),
+
+  // ---- Solana ----
+  SOLANA_CLUSTER: z.enum(['devnet', 'mainnet']).default('devnet'),
+  SOLANA_RPC_URL: z.string().url().default('https://api.devnet.solana.com'),
+  KEYSTORE_PATH: z.string().default('./data/keystore.json'),
+  /** Secret. Decrypts the keystore file (KMS replaces this later). */
+  KEYSTORE_PASSPHRASE: z.string().min(16).optional(),
+  /** Secret. Shared secret Helius sends in the Authorization header. */
+  HELIUS_WEBHOOK_SECRET: z.string().min(16).optional(),
+  /** Secret. Used to add new deposit addresses to the Helius webhook. */
+  HELIUS_API_KEY: z.string().optional(),
+  HELIUS_WEBHOOK_ID: z.string().optional(),
+  /** Deposits below this are rejected (must cover rent-exempt minimum + sweep fee). */
+  MIN_DEPOSIT_LAMPORTS: z.coerce.bigint().default(10_000_000n),
+  SWEEP_THRESHOLD_LAMPORTS: z.coerce.bigint().default(20_000_000n),
+  SWEEP_INTERVAL_MS: z.coerce.number().int().min(1000).default(60_000),
+  /** Hot wallet may hold at most this share of total liabilities (basis points). */
+  HOT_WALLET_MAX_LIABILITY_BPS: z.coerce.bigint().default(2000n),
+  /** Public address of the offline cold wallet. Excess hot funds are swept here. */
+  COLD_WALLET_ADDRESS: z.string().optional(),
+  /** Optional Discord/Slack-style webhook for operational alerts. */
+  ALERT_WEBHOOK_URL: z.string().url().optional(),
+
+  // ---- Price ----
+  PRICE_SOURCE: z.enum(['hermes', 'fixed']).default('hermes'),
+  PYTH_HERMES_URL: z.string().url().default('https://hermes.pyth.network'),
+  PYTH_API_KEY: z.string().optional(),
+  /** Pyth SOL/USD feed id. */
+  PYTH_SOL_USD_FEED: z
+    .string()
+    .default('0xef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d'),
+  /** Dev/test only: fixed price in micro-USD per SOL when PRICE_SOURCE=fixed. */
+  PRICE_FIXED_MICRO_USD: z.coerce.bigint().default(150_000_000n),
+  PRICE_MAX_AGE_MS: z.coerce.number().int().min(1000).default(60_000),
+  PRICE_POLL_MS: z.coerce.number().int().min(1000).default(5_000),
+
+  // ---- Trust surface ----
+  COMPANY_NAME: z.string().default('Company name not configured'),
+  COMPANY_ADDRESS: z.string().default('Registered address not configured'),
+
   /** Grace period for graceful shutdown before forced exit. */
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1000).default(15000),
 
@@ -42,11 +96,29 @@ const schema = z.object({
 
 export type Config = z.infer<typeof schema>;
 
+/** Cross-field rules that zod field validators cannot express. */
+function crossCheck(c: Config): string[] {
+  const errs: string[] = [];
+  if (c.SOLANA_CLUSTER === 'mainnet' && !c.FLAG_MAINNET)
+    errs.push('SOLANA_CLUSTER=mainnet requires FLAG_MAINNET=true');
+  if (c.FLAG_MAINNET && c.PRICE_SOURCE === 'fixed')
+    errs.push('PRICE_SOURCE=fixed is not allowed on mainnet');
+  if (c.NODE_ENV === 'production' && c.CORS_ORIGINS === '')
+    errs.push('CORS_ORIGINS must be set in production');
+  return errs;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const parsed = schema.safeParse(env);
+  // An empty value (e.g. `KEY=` copied from .env.example) means "not set".
+  const cleaned = Object.fromEntries(
+    Object.entries(env).filter(([, v]) => v !== undefined && v !== ''),
+  );
+  const parsed = schema.safeParse(cleaned);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
     throw new Error(`Invalid configuration: ${issues}`);
   }
+  const errs = crossCheck(parsed.data);
+  if (errs.length > 0) throw new Error(`Invalid configuration: ${errs.join('; ')}`);
   return parsed.data;
 }

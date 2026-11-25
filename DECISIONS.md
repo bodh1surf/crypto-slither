@@ -112,3 +112,50 @@ Replays are NDJSON files in `REPLAY_DIR`, one per arena per UTC hour, deleted af
   - spawn clearance queries through the body grid instead of scanning every body
   - per-snapshot buffer reuse
   - running the bots on a separate machine from the server
+
+## 2026-11-25: Phase 4 (accounts, ledger, devnet deposits)
+
+- **Acceptance numbering:** the spec's "Phase 4 acceptance" (10 deposit → play → cashout → withdraw cycles) needs cashout and withdrawals, which are phase 5, for the same off-by-one reason as phase 1. The phase 4 gate here is: devnet deposits credited exactly once at finalized, verified end to end by `pnpm devnet:deposit`. The full 10-cycle gate closes phase 5.
+- **Database layer:** plain SQL via `pg`, not kysely. The ledger relies on Postgres features (deferred constraint triggers, append-only triggers, SERIALIZABLE retries) that are clearest as plain SQL. NUMERIC and INT8 are parsed straight to `bigint`.
+- **Ledger currencies:**
+  - The ledger holds both SOL (lamports) and USD (cents), and every entry balances to zero per currency. The database checks this at commit, so it holds even if application checks are bypassed.
+  - A deposit is booked as SOL into custody against `equity:fx:SOL`, and USD owed to the player against `equity:fx:USD`. The house therefore carries the SOL/USD exchange-rate risk on player balances; this is a business risk to watch.
+- **Reserves ratio:** SOL across custody, hot and cold, valued at a fresh price, divided by total USD liabilities. It is `null` when nothing is owed or the price is stale.
+- **Deposits below the minimum:**
+  - The SOL can't be bounced on-chain. It is booked to `equity:unclaimed_deposits:SOL`, not credited, shown to the player as "below minimum, not credited (contact support)", and raises an alert.
+  - Refunds are manual for now.
+- **Stale price:**
+  - On deposit, the credit is queued as `pending_price` and credited automatically once the price is fresh.
+  - On cashout and withdrawal (phase 5), the action is blocked.
+- **Webhook trust:** the webhook payload is only a list of signatures to check. We fetch each transaction ourselves at `finalized` and credit only the balance changes we observe there.
+  - Unfinalized signatures stay in `pending_signatures`, and an alert fires after 1 hour.
+  - This is confirmation polling of known signatures, not chain scanning. Detection is still by webhook, as specified.
+- **Keys:**
+  - One 32-byte master secret, encrypted at rest (scrypt + AES-256-GCM), derives every deposit key and the hot key via HMAC-SHA256.
+  - The keystore is auto-created only on devnet in development. Anywhere else, a missing keystore stops the server from booting.
+  - KMS replaces the file behind the same `KeyStore` interface.
+  - Anyone holding the master secret plus the passphrase controls every deposit address and the hot wallet.
+- **Outbox:**
+  - Signed bytes, signature and last valid block height are stored before broadcast.
+  - After a crash, the same bytes are rebroadcast.
+  - A new signature is created only when the old one is not found AND the block height is past its last valid height (checked twice).
+  - The ledger entry is posted only after finalized confirmation, with idempotency key `chain:<id>`.
+- **Custody:**
+  - Deposit addresses are swept to hot once they hold 0.02 SOL. The address is emptied and pays the 5,000-lamport fee itself.
+  - Hot above 20% of liabilities moves to the configured cold address, bringing hot down to 80% of the cap. With no cold address set, an alert fires instead.
+  - The hot wallet's book balance is checked against the chain every pass.
+- **Price feed:** Pyth Hermes now returns 401 without an API key. Set `PYTH_API_KEY`; until then development uses `PRICE_SOURCE=fixed`, which config refuses on mainnet.
+- **Devnet faucet:** the devnet RPC faucet is closed (HTTP 410). The test payer must be funded once at faucet.solana.com, which requires a person.
+- **Docker:** Docker Desktop would not start on the dev machine. Local Postgres comes from `embedded-postgres` instead (`pnpm dev:db`; tests start their own). CI uses Postgres 17 and Redis 7 service containers. Docker Compose is still provided.
+- **Sessions:**
+  - httpOnly, SameSite=Lax cookies holding a 32-byte token; only its sha256 is stored.
+  - State-changing requests must come from an allowed origin once `CORS_ORIGINS` is set (required in production).
+  - The Vite dev server proxies `/api` and `/ws`, so development is same-origin.
+- **Identity:**
+  - A signed-in player's game identity is `acct:<id>` from the session cookie. The guest token is ignored, so "one session per account" holds across devices.
+  - Guests can still play the free arena.
+- **Rate limits:** Redis-backed (an atomic Lua token bucket) when `REDIS_URL` is set, otherwise in-memory. If Redis is down they fail open and log a warning: they are a safety control, not authorization.
+- **Terms:**
+  - The Terms are a versioned markdown file. The text is hashed after the company name and address are filled in. Editing a published version without bumping the version number stops the server from booting.
+  - v1 is marked DRAFT FOR LEGAL REVIEW.
+- **Fee disclosure:** all four places from spec §13 are now present: Terms §5, a collapsed FAQ item near the bottom, the final how-to-play step, and the grey line under the deposit button.

@@ -82,8 +82,11 @@ export class SessionManager {
     conn: Connection,
     name: string,
     token: string | undefined,
+    /** Authenticated account key. When given, it is the identity and the token is ignored. */
+    accountKey?: string,
   ): { player: Player; resumed: boolean } {
-    const existing = token ? this.byKey.get(token) : undefined;
+    const key = accountKey ?? token;
+    const existing = key ? this.byKey.get(key) : undefined;
     if (existing) {
       if (existing.conn && existing.conn !== conn) {
         existing.conn.sendJson({ t: 'kicked', reason: 'new_session' });
@@ -94,7 +97,7 @@ export class SessionManager {
       existing.disconnectedAtTick = null;
       return { player: existing, resumed: true };
     }
-    const player = new Player(newToken(), name, conn);
+    const player = new Player(accountKey ?? newToken(), name, conn);
     this.byKey.set(player.accountKey, player);
     return { player, resumed: false };
   }

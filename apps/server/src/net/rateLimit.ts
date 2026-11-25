@@ -1,11 +1,10 @@
 /**
- * Token-bucket rate limiter behind an interface. In-memory now; a Redis
- * implementation with the same interface arrives with Redis in phase 4 so
- * limits hold across processes.
+ * Token-bucket rate limiters. MemoryTokenBucket for a single process and
+ * tests; RedisTokenBucket (redisRateLimit.ts) so limits hold across processes.
  */
 export interface RateLimiter {
-  /** Returns true if the action is allowed and consumes a token. */
-  take(key: string): boolean;
+  /** Resolves true if the action is allowed, consuming a token. */
+  take(key: string): Promise<boolean>;
 }
 
 export class MemoryTokenBucket implements RateLimiter {
@@ -20,7 +19,11 @@ export class MemoryTokenBucket implements RateLimiter {
     this.refillPerMs = perMinute / 60000;
   }
 
-  take(key: string): boolean {
+  take(key: string): Promise<boolean> {
+    return Promise.resolve(this.takeSync(key));
+  }
+
+  takeSync(key: string): boolean {
     const t = this.now();
     const b = this.buckets.get(key) ?? { tokens: this.capacity, at: t };
     b.tokens = Math.min(this.capacity, b.tokens + (t - b.at) * this.refillPerMs);

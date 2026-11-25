@@ -50,4 +50,23 @@ All configuration is environment variables; see `.env.example`. Features that ha
 - **Built:**
   - phases 1 and 2: tick loop, movement, food, collision, growth, gold, disconnect grace, one session per account, graceful shutdown
   - phase 3: player-count wall, the full spawn algorithm, spawn protection
-- **Not started:** money (accounts, ledger, Solana devnet, cashout, withdrawals) is phases 4 and 5.
+  - phase 4: accounts (18+ and versioned Terms acceptance), double-entry ledger, per-account devnet deposit addresses, webhook deposits credited at finalized, sweeps, hot/cold cap, reserves, alerts
+- **Not started:** phase 5: cashout countdown, rake, withdrawals.
+
+## Money side (local)
+
+```powershell
+pnpm dev:db
+```
+
+`pnpm dev:db` starts an embedded Postgres 17 on port 55432; leave it running. `docker compose up -d` also works.
+
+Copy `.env.example` to `apps/server/.env` and fill in the secrets. Then run `pnpm dev` as usual.
+
+To check deposits end to end on devnet:
+
+```powershell
+pnpm devnet:deposit --count 3
+```
+
+This needs a funded devnet payer, so the first run prints an address to fund at faucet.solana.com.

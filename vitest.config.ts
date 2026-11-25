@@ -5,5 +5,7 @@ export default defineConfig({
     include: ['packages/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts'],
     environment: 'node',
     testTimeout: 30000,
+    hookTimeout: 120000,
+    globalSetup: ['./vitest.global-setup.ts'],
   },
 });

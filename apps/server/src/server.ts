@@ -20,6 +20,12 @@ export interface AppDeps {
   game: GameHost;
   sessions: SessionManager;
   wsLimiter?: RateLimiter;
+  /** Resolve a signed-in account from the upgrade request's Cookie header. */
+  resolveAccount?: (
+    cookieHeader: string | undefined,
+  ) => Promise<{ key: string; name: string } | null>;
+  /** Register additional routes (accounts, wallet, trust surface) before listening. */
+  registerRoutes?: (f: FastifyInstance) => Promise<void>;
 }
 
 export interface App {
@@ -46,6 +52,10 @@ export async function buildApp(deps: AppDeps): Promise<App> {
     loggerInstance: log as FastifyBaseLogger,
     trustProxy: true,
   }) as unknown as FastifyInstance;
+  // Per-request access logs are noise at 20 Hz traffic; routes log warnings and errors only.
+  fastify.addHook('onRoute', (opts) => {
+    opts.logLevel ??= 'warn';
+  });
   await fastify.register(rateLimit, { max: config.RL_HTTP_PER_MIN, timeWindow: '1 minute' });
   await fastify.register(websocket, { options: { maxPayload: 1024 } });
 
@@ -64,6 +74,7 @@ export async function buildApp(deps: AppDeps): Promise<App> {
     ...game.stats(),
   }));
   fastify.get('/api/flags', async () => publicFlags(flags));
+  if (deps.registerRoutes) await deps.registerRoutes(fastify);
 
   fastify.get('/ws', { websocket: true }, (socket: WebSocket, req) => {
     const ip = req.ip;
@@ -74,11 +85,6 @@ export async function buildApp(deps: AppDeps): Promise<App> {
     }
     if (origins.length > 0 && !origins.includes(req.headers.origin ?? '')) {
       socket.close(4003, 'origin');
-      return;
-    }
-    if (!wsLimiter.take(ip)) {
-      socket.send(JSON.stringify({ t: 'kicked', reason: 'rate_limited' }));
-      socket.close(4029, 'rate_limited');
       return;
     }
 
@@ -94,6 +100,16 @@ export async function buildApp(deps: AppDeps): Promise<App> {
     };
 
     let player: Player | null = null;
+    // Resolve the account (if signed in) once per connection; messages are handled in order after it.
+    const accountP = deps.resolveAccount
+      ? deps.resolveAccount(req.headers.cookie).catch(() => null)
+      : Promise.resolve(null);
+    // The connect rate limit gates the queue, so no message is handled before it passes.
+    let queue: Promise<void> = wsLimiter.take(ip).then((ok) => {
+      if (ok) return;
+      socket.send(JSON.stringify({ t: 'kicked', reason: 'rate_limited' }));
+      socket.close(4029, 'rate_limited');
+    });
     let windowStart = Date.now();
     let windowCount = 0;
 
@@ -110,7 +126,14 @@ export async function buildApp(deps: AppDeps): Promise<App> {
         windowCount = 0;
       }
       if (++windowCount > MAX_MSGS_PER_SEC) return protocolViolation('flood');
+      queue = queue
+        .then(() => handle(data, isBinary))
+        .catch((err: unknown) => log.warn({ err }, 'ws handler error'));
+      return undefined;
+    });
 
+    const handle = async (data: Buffer, isBinary: boolean): Promise<void> => {
+      if (socket.readyState !== socket.OPEN) return;
       if (isBinary) {
         if (!player) return protocolViolation('input before hello');
         const msg = decodeInput(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
@@ -127,12 +150,16 @@ export async function buildApp(deps: AppDeps): Promise<App> {
       if (!ctl) return protocolViolation('bad control');
       if (ctl.t === 'hello') {
         if (player) return protocolViolation('double hello');
-        const res = sessions.attach(conn, ctl.name, ctl.token);
+        const acc = await accountP;
+        if (socket.readyState !== socket.OPEN) return;
+        const res = sessions.attach(conn, acc?.name ?? ctl.name, ctl.token, acc?.key);
         player = res.player;
         conn.sendJson({
           t: 'welcome',
           v: PROTOCOL_VERSION,
-          token: player.accountKey,
+          // Guests get a resume token; signed-in players are identified by their session cookie.
+          token: acc ? null : player.accountKey,
+          signedIn: acc !== null,
           tick: game.tickNo,
           tickHz: TICK_HZ,
           resumed: res.resumed,
@@ -146,7 +173,7 @@ export async function buildApp(deps: AppDeps): Promise<App> {
         return;
       }
       game.control(player, ctl);
-    });
+    };
 
     socket.on('close', () => {
       if (player && sessions.detach(player, conn, game.tickNo)) game.disconnected(player);

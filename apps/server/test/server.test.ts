@@ -174,4 +174,20 @@ describe('config', () => {
   it('rejects invalid env', () => {
     expect(() => loadConfig({ PORT: 'nope' })).toThrow(/PORT/);
   });
+
+  it('treats empty values as unset (copying .env.example works)', () => {
+    const c = loadConfig({
+      KEYSTORE_PASSPHRASE: '',
+      HELIUS_WEBHOOK_SECRET: '',
+      COLD_WALLET_ADDRESS: '',
+    });
+    expect(c.KEYSTORE_PASSPHRASE).toBeUndefined();
+  });
+
+  it('refuses mainnet without the mainnet flag, and a fixed price on mainnet', () => {
+    expect(() => loadConfig({ SOLANA_CLUSTER: 'mainnet' })).toThrow(/FLAG_MAINNET/);
+    expect(() =>
+      loadConfig({ SOLANA_CLUSTER: 'mainnet', FLAG_MAINNET: 'true', PRICE_SOURCE: 'fixed' }),
+    ).toThrow(/fixed/);
+  });
 });

@@ -1,0 +1,201 @@
+/**
+ * Wires the money side together: database, ledger, Terms, price feed,
+ * keystore, chain, deposits, outbox, custody, and their background loops.
+ * Only started when DATABASE_URL is configured.
+ */
+import { existsSync } from 'node:fs';
+import { Redis } from 'ioredis';
+import type { FastifyInstance } from 'fastify';
+import { LogAlertSink } from './alerts.js';
+import { registerApi, SESSION_COOKIE } from './api.js';
+import { resolveSession } from './auth/accounts.js';
+import { loadTerms, publishTerms } from './auth/terms.js';
+import type { Config } from './config.js';
+import { createDb, migrate, type Db } from './db/db.js';
+import { ensureSystemAccounts } from './ledger/ledger.js';
+import type { Logger } from './logger.js';
+import { FixedPriceSource, HermesPriceSource, PriceFeed } from './price/price.js';
+import { MemoryTokenBucket, type RateLimiter } from './net/rateLimit.js';
+import { RedisTokenBucket } from './net/redisRateLimit.js';
+import { RpcChain, type Chain } from './solana/chain.js';
+import { Custody, custodyPostings } from './solana/custody.js';
+import { DepositService, HeliusRegistrar, noRegistrar } from './solana/deposits.js';
+import { initKeystoreFile, loadKeystoreFile, type KeyStore } from './solana/keystore.js';
+import { ChainOutbox } from './solana/outbox.js';
+
+export interface Bank {
+  db: Db;
+  registerRoutes(f: FastifyInstance): Promise<void>;
+  resolveAccount(cookieHeader: string | undefined): Promise<{ key: string; name: string } | null>;
+  wsLimiter: RateLimiter;
+  stop(): Promise<void>;
+}
+
+export function parseCookie(header: string | undefined, name: string): string | undefined {
+  if (!header) return undefined;
+  for (const part of header.split(';')) {
+    const i = part.indexOf('=');
+    if (i < 0) continue;
+    if (part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return undefined;
+}
+
+export async function startBank(
+  config: Config,
+  log: Logger,
+  overrides: { chain?: Chain; keystore?: KeyStore } = {},
+): Promise<Bank> {
+  if (!config.DATABASE_URL) throw new Error('DATABASE_URL is required for the money side');
+  const db = createDb(config.DATABASE_URL);
+  if (config.MIGRATE_ON_BOOT) {
+    const applied = await migrate(db);
+    if (applied.length) log.info({ applied }, 'migrations applied');
+  }
+  await ensureSystemAccounts(db);
+
+  const terms = loadTerms(config.TERMS_DIR, {
+    COMPANY_NAME: config.COMPANY_NAME,
+    COMPANY_ADDRESS: config.COMPANY_ADDRESS,
+  });
+  await publishTerms(db, terms);
+  log.info({ version: terms.version, hash: terms.hash.slice(0, 12) }, 'terms published');
+
+  // Keystore: auto-created only in development; elsewhere it must already exist.
+  let keystore = overrides.keystore;
+  if (!keystore) {
+    const pass = config.KEYSTORE_PASSPHRASE;
+    if (!pass) throw new Error('KEYSTORE_PASSPHRASE is required');
+    if (!existsSync(config.KEYSTORE_PATH)) {
+      if (config.NODE_ENV !== 'development' || config.SOLANA_CLUSTER !== 'devnet') {
+        throw new Error(`keystore not found at ${config.KEYSTORE_PATH}`);
+      }
+      initKeystoreFile(config.KEYSTORE_PATH, pass);
+      log.warn({ path: config.KEYSTORE_PATH }, 'created a new DEVNET keystore');
+    }
+    keystore = loadKeystoreFile(config.KEYSTORE_PATH, pass);
+  }
+
+  const alerts = new LogAlertSink(log, config.ALERT_WEBHOOK_URL);
+  const price = new PriceFeed(
+    config.PRICE_SOURCE === 'fixed'
+      ? new FixedPriceSource(config.PRICE_FIXED_MICRO_USD)
+      : new HermesPriceSource(
+          config.PYTH_HERMES_URL,
+          config.PYTH_SOL_USD_FEED,
+          config.PYTH_API_KEY,
+        ),
+    config.PRICE_MAX_AGE_MS,
+    log,
+  );
+  price.start(config.PRICE_POLL_MS);
+
+  const chain = overrides.chain ?? new RpcChain(config.SOLANA_RPC_URL);
+  const registrar =
+    config.HELIUS_API_KEY && config.HELIUS_WEBHOOK_ID
+      ? new HeliusRegistrar(config.HELIUS_API_KEY, config.HELIUS_WEBHOOK_ID)
+      : noRegistrar;
+  if (registrar === noRegistrar)
+    log.warn(
+      'HELIUS_API_KEY/HELIUS_WEBHOOK_ID not set: new deposit addresses are not registered with the webhook',
+    );
+
+  const deposits = new DepositService({
+    db,
+    chain,
+    keystore,
+    price,
+    registrar,
+    alerts,
+    log,
+    minDepositLamports: config.MIN_DEPOSIT_LAMPORTS,
+  });
+
+  const hot = keystore.hotKeypair();
+  const outbox = new ChainOutbox({
+    db,
+    chain,
+    alerts,
+    log,
+    settlementPostings: custodyPostings,
+    signerFor: async (address) => {
+      if (address === hot.publicKey.toBase58()) return hot;
+      const r = await db.query<{ derivation_index: number }>(
+        'SELECT derivation_index FROM deposit_addresses WHERE address = $1',
+        [address],
+      );
+      const idx = r.rows[0]?.derivation_index;
+      if (idx === undefined) throw new Error(`no signer for ${address}`);
+      return keystore.depositKeypair(idx);
+    },
+  });
+  const custody = new Custody({
+    db,
+    chain,
+    keystore,
+    price,
+    alerts,
+    log,
+    cfg: {
+      sweepThresholdLamports: config.SWEEP_THRESHOLD_LAMPORTS,
+      hotMaxLiabilityBps: config.HOT_WALLET_MAX_LIABILITY_BPS,
+      coldAddress: config.COLD_WALLET_ADDRESS,
+    },
+  });
+  log.info({ hotWallet: custody.hotAddress, cluster: config.SOLANA_CLUSTER }, 'custody ready');
+
+  const redis = config.REDIS_URL
+    ? new Redis(config.REDIS_URL, { lazyConnect: false, maxRetriesPerRequest: 1 })
+    : null;
+  const limiter = (name: string, perMin: number): RateLimiter =>
+    redis
+      ? new RedisTokenBucket(redis, name, perMin, perMin, log)
+      : new MemoryTokenBucket(perMin, perMin);
+
+  const timers = [
+    setInterval(
+      () =>
+        void deposits
+          .processPending()
+          .catch((e: unknown) => log.error({ err: e }, 'deposits loop')),
+      3000,
+    ),
+    setInterval(
+      () => void outbox.process().catch((e: unknown) => log.error({ err: e }, 'outbox loop')),
+      3000,
+    ),
+    setInterval(
+      () => void custody.run().catch((e: unknown) => log.error({ err: e }, 'custody loop')),
+      config.SWEEP_INTERVAL_MS,
+    ),
+  ];
+
+  return {
+    db,
+    wsLimiter: limiter('ws', config.RL_WS_CONNECT_PER_MIN),
+    registerRoutes: (f) =>
+      registerApi(f, {
+        config,
+        db,
+        terms,
+        deposits,
+        custody,
+        limiters: {
+          auth: limiter('auth', config.RL_AUTH_PER_MIN),
+          depositAddr: limiter('depaddr', config.RL_DEPOSIT_ADDR_PER_MIN),
+        },
+      }),
+    resolveAccount: async (cookieHeader) => {
+      const acc = await resolveSession(db, parseCookie(cookieHeader, SESSION_COOKIE));
+      return acc ? { key: `acct:${acc.accountId.toString()}`, name: acc.displayName } : null;
+    },
+    stop: async () => {
+      for (const t of timers) clearInterval(t);
+      price.stop();
+      // Let in-flight passes finish their current transaction before closing the pool.
+      await Promise.allSettled([deposits.processPending(), outbox.process()]);
+      redis?.disconnect();
+      await db.end();
+    },
+  };
+}

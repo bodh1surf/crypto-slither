@@ -188,3 +188,26 @@ describe('protocol', () => {
     expect(sanitizeName('a'.repeat(40))).toHaveLength(16);
   });
 });
+
+describe('SOL/USD conversion', () => {
+  it('converts lamports to cents and back without ever overpaying', async () => {
+    const { lamportsToCentsFloor, centsToLamportsFloor, lamports, microUsdPerSol } =
+      await import('../src/index.js');
+    fc.assert(
+      fc.property(
+        fc.bigInt({ min: 0n, max: 10n ** 18n }),
+        fc.bigInt({ min: 1_000_000n, max: 10_000_000_000n }), // $1 .. $10,000 per SOL
+        (l, p) => {
+          const price = microUsdPerSol(p);
+          const c = lamportsToCentsFloor(lamports(l), price);
+          // Converting the credited cents back can never exceed what was deposited.
+          expect(centsToLamportsFloor(c, price) <= l).toBe(true);
+        },
+      ),
+    );
+    expect(lamportsToCentsFloor(lamports(1_000_000_000n), microUsdPerSol(150_000_000n))).toBe(
+      15000n,
+    );
+    expect(centsToLamportsFloor(cents(15000n), microUsdPerSol(150_000_000n))).toBe(1_000_000_000n);
+  });
+});

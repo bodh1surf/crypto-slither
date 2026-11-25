@@ -53,6 +53,36 @@ export function sumCents(values: readonly UsdCents[]): UsdCents {
   return cents(s);
 }
 
+// ------------------------------------------------------------ SOL <-> USD
+/**
+ * Prices are integer micro-USD per 1 SOL (1 USD = 1_000_000 micro-USD).
+ * cents = lamports * microUsdPerSol / (1e9 lamports/SOL * 1e4 micro/cent)
+ */
+export type MicroUsdPerSol = bigint & { readonly __microUsdPerSol: true };
+export const microUsdPerSol = (v: bigint): MicroUsdPerSol => v as MicroUsdPerSol;
+const LAMPORT_MICRO_TO_CENTS = 10_000_000_000_000n; // 1e9 * 1e4
+
+/** Value of a lamport amount in cents, floored (house never credits a fraction it does not hold). */
+export function lamportsToCentsFloor(amount: Lamports, price: MicroUsdPerSol): UsdCents {
+  if (price <= 0n) throw new RangeError('price must be positive');
+  return cents(mulDivFloor(amount, price, LAMPORT_MICRO_TO_CENTS));
+}
+
+/** Lamports purchasable with a cent amount, floored (house never pays a fraction it does not hold). */
+export function centsToLamportsFloor(amount: UsdCents, price: MicroUsdPerSol): Lamports {
+  if (price <= 0n) throw new RangeError('price must be positive');
+  return lamports(mulDivFloor(amount, LAMPORT_MICRO_TO_CENTS, price));
+}
+
+/** "1.234567890 SOL" style. Display only. */
+export function formatSol(v: Lamports): string {
+  const neg = v < 0n;
+  const a = neg ? -v : v;
+  const whole = a / LAMPORTS_PER_SOL;
+  const frac = (a % LAMPORTS_PER_SOL).toString().padStart(9, '0').replace(/0+$/, '');
+  return `${neg ? '-' : ''}${whole.toString()}${frac ? `.${frac}` : ''} SOL`;
+}
+
 /** "$1.23" style. Display only. */
 export function formatUsd(v: UsdCents): string {
   const neg = v < 0n;

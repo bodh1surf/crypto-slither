@@ -4,7 +4,7 @@
  * Graceful shutdown on SIGTERM/SIGINT:
  *   1. stop accepting connections
  *   2. freeze arenas and end every live snake as a server fault (stake refunded, no fee)
- *   3. persist (replay flush; ledger/snapshots from phase 4)
+ *   3. persist (replay flush; stop money loops after their current pass; close the DB)
  *   4. close sockets, flush logs, exit
  * A deploy mid-game therefore refunds; it never just kills the process.
  */
@@ -16,6 +16,7 @@ import { FixedLoop } from './game/loop.js';
 import { FileReplay } from './game/replay.js';
 import { SessionManager } from './net/sessions.js';
 import { buildApp } from './server.js';
+import { startBank, type Bank } from './bank.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -33,7 +34,26 @@ async function main(): Promise<void> {
   });
   const loop = new FixedLoop(() => arena.tick());
 
-  const app = await buildApp({ config, log, game: arena, sessions });
+  let bank: Bank | null = null;
+  if (config.DATABASE_URL) {
+    bank = await startBank(config, log);
+  } else {
+    log.warn('DATABASE_URL not set: guest play only, accounts and money disabled');
+  }
+
+  const app = await buildApp({
+    config,
+    log,
+    game: arena,
+    sessions,
+    ...(bank
+      ? {
+          resolveAccount: bank.resolveAccount,
+          registerRoutes: bank.registerRoutes,
+          wsLimiter: bank.wsLimiter,
+        }
+      : {}),
+  });
   await app.fastify.listen({ host: config.HOST, port: config.PORT });
   loop.start();
 
@@ -59,6 +79,7 @@ async function main(): Promise<void> {
     log.warn({ refunded, audit: arena.audit() }, 'arena drained');
     await replay.flush();
     await app.fastify.close(); // closes remaining sockets
+    await bank?.stop();
     log.warn('shutdown complete');
     log.flush();
     process.exit(0);

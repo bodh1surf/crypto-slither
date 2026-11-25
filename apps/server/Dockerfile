@@ -18,6 +18,8 @@ WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /repo/apps/server/dist ./dist
+COPY apps/server/migrations ./migrations
+COPY apps/server/terms ./terms
 USER node
 EXPOSE 8080
 # SIGTERM triggers graceful shutdown (refund, persist, exit).

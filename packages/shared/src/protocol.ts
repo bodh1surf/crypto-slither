@@ -232,7 +232,15 @@ export interface RosterEntry {
 export type DeathReason = 'body' | 'wall' | 'headOn' | 'disconnect';
 
 export type ServerControl =
-  | { t: 'welcome'; v: number; token: string; tick: number; tickHz: number; resumed: boolean }
+  | {
+      t: 'welcome';
+      v: number;
+      token: string | null;
+      signedIn: boolean;
+      tick: number;
+      tickHz: number;
+      resumed: boolean;
+    }
   | { t: 'spawned'; snakeId: number }
   | { t: 'died'; reason: DeathReason; killer: string | null; valueCents: string }
   | { t: 'roster'; add: RosterEntry[]; remove: number[] }

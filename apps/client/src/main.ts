@@ -8,6 +8,7 @@ import {
   type SnakeView,
   type Snapshot,
 } from '@arena/shared';
+import { AccountUi } from './account.js';
 import { t } from './copy/index.js';
 import { DesktopInput } from './input.js';
 import { Interpolator } from './interp.js';
@@ -40,9 +41,10 @@ nameInput.value = localStorage.getItem('name') ?? '';
 
 const params = new URLSearchParams(location.search);
 const lagMs = Math.max(0, Math.min(1000, Number(params.get('lag') ?? 0) || 0));
+// Same origin by default (the Vite dev server proxies /ws to the game server).
 const serverUrl =
   (import.meta.env['VITE_SERVER_URL'] as string | undefined) ??
-  `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:8080/ws`;
+  `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 
 const renderer = new Renderer(canvas);
 const input = new DesktopInput(canvas);
@@ -87,7 +89,8 @@ function connect(): void {
 function handleControl(m: ServerControl): void {
   switch (m.t) {
     case 'welcome':
-      sessionStorage.setItem('token', m.token);
+      if (m.token) sessionStorage.setItem('token', m.token);
+      else sessionStorage.removeItem('token');
       break;
     case 'spawned':
       selfId = m.snakeId;
@@ -228,5 +231,17 @@ againBtn.addEventListener('click', play);
 nameInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') play();
 });
+
+// Money features exist only when the server has a database (it then serves /api/terms).
+void fetch('/api/terms', { credentials: 'same-origin' })
+  .then((r) => r.ok)
+  .catch(() => false)
+  .then(async (moneyEnabled) => {
+    const account = new AccountUi(moneyEnabled);
+    // Reconnect the game socket so the server sees the new identity (the socket auto-reconnects on close).
+    account.onIdentityChange = () => net.close();
+    await account.refresh();
+    window.setInterval(() => void account.refresh(), 15_000);
+  });
 
 connect();
