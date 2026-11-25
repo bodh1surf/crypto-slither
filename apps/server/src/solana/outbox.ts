@@ -58,6 +58,8 @@ export interface OutboxDeps {
   signerFor: (address: string) => Promise<Keypair>;
   /** Ledger postings for a finalized transfer, by kind. */
   settlementPostings: (row: TransferRow, feeLamports: bigint) => PostingInput[];
+  /** Called once when a transfer is marked failed (e.g. refund a withdrawal). */
+  onFailed?: (row: TransferRow) => Promise<void>;
   maxAttempts?: number;
 }
 
@@ -148,6 +150,18 @@ export class ChainOutbox {
     if (row.attempts >= (this.d.maxAttempts ?? 5)) {
       await this.markFailed(row, 'max attempts reached');
       return;
+    }
+    if (row.kind === 'withdrawal') {
+      // Do not sign what the hot wallet cannot pay: wait (and alert) for a top-up from cold.
+      const bal = await this.d.chain.getBalance(row.from_address);
+      if (bal < row.amount_lamports + this.d.chain.transferFee()) {
+        this.d.alerts.raise('hot_insufficient', row.from_address, {
+          needLamports: row.amount_lamports + this.d.chain.transferFee(),
+          haveLamports: bal,
+          transfer: row.id,
+        });
+        return;
+      }
     }
     const signer = await this.d.signerFor(row.from_address);
     const signed = await this.d.chain.signTransfer(signer, row.to_address, row.amount_lamports);
@@ -257,5 +271,6 @@ export class ChainOutbox {
       signature: row.signature,
       reason,
     });
+    await this.d.onFailed?.({ ...row, status: 'failed' });
   }
 }

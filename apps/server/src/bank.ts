@@ -22,12 +22,22 @@ import { Custody, custodyPostings } from './solana/custody.js';
 import { DepositService, HeliusRegistrar, noRegistrar } from './solana/deposits.js';
 import { initKeystoreFile, loadKeystoreFile, type KeyStore } from './solana/keystore.js';
 import { ChainOutbox } from './solana/outbox.js';
+import { WithdrawalService } from './solana/withdrawals.js';
+import { LedgerTreasury, type Treasury } from './game/treasury.js';
+import { L, balanceOf } from './ledger/ledger.js';
+import type { AlertSink } from './alerts.js';
+import { join } from 'node:path';
 
 export interface Bank {
   db: Db;
   registerRoutes(f: FastifyInstance): Promise<void>;
   resolveAccount(cookieHeader: string | undefined): Promise<{ key: string; name: string } | null>;
   wsLimiter: RateLimiter;
+  /** Ledger link for the paid $1 arena (journal replayed at boot). */
+  treasury: Treasury;
+  alerts: AlertSink;
+  /** Start periodic book-vs-game reconciliation for an arena. */
+  watchArena(arena: { valueInPlay(): bigint; pendingEntryCount(): number }): void;
   stop(): Promise<void>;
 }
 
@@ -112,12 +122,26 @@ export async function startBank(
   });
 
   const hot = keystore.hotKeypair();
+  const withdrawals = new WithdrawalService({
+    db,
+    chain,
+    price,
+    log,
+    hotAddress: hot.publicKey.toBase58(),
+    limits: {
+      minCents: config.WITHDRAW_MIN_CENTS,
+      maxPerDay: config.WITHDRAW_MAX_PER_DAY,
+      maxCentsPerDay: config.WITHDRAW_MAX_CENTS_PER_DAY,
+      requirePlayAfterDeposit: config.WITHDRAW_REQUIRE_PLAY_AFTER_DEPOSIT,
+    },
+  });
   const outbox = new ChainOutbox({
     db,
     chain,
     alerts,
     log,
     settlementPostings: custodyPostings,
+    onFailed: (row) => withdrawals.onTransferFailed(row),
     signerFor: async (address) => {
       if (address === hot.publicKey.toBase58()) return hot;
       const r = await db.query<{ derivation_index: number }>(
@@ -152,6 +176,14 @@ export async function startBank(
       ? new RedisTokenBucket(redis, name, perMin, perMin, log)
       : new MemoryTokenBucket(perMin, perMin);
 
+  const treasury = new LedgerTreasury(
+    db,
+    join(config.MONEY_JOURNAL_DIR, 'usd1.ndjson'),
+    terms.version,
+    log,
+  );
+  await treasury.recover();
+
   const timers = [
     setInterval(
       () =>
@@ -183,14 +215,36 @@ export async function startBank(
         limiters: {
           auth: limiter('auth', config.RL_AUTH_PER_MIN),
           depositAddr: limiter('depaddr', config.RL_DEPOSIT_ADDR_PER_MIN),
+          withdraw: limiter('withdraw', config.RL_WITHDRAW_PER_MIN),
         },
+        withdrawals,
       }),
     resolveAccount: async (cookieHeader) => {
       const acc = await resolveSession(db, parseCookie(cookieHeader, SESSION_COOKIE));
       return acc ? { key: `acct:${acc.accountId.toString()}`, name: acc.displayName } : null;
     },
+    treasury,
+    alerts,
+    watchArena: (arena) => {
+      // The ledger's in_play liability must equal the value in the arena plus
+      // settlements journaled but not yet posted. Checked once a minute.
+      let strikes = 0;
+      timers.push(
+        setInterval(() => {
+          void (async () => {
+            if (arena.pendingEntryCount() > 0) return;
+            const book = -(await balanceOf(db, L.inPlay));
+            const game = arena.valueInPlay() + treasury.pendingTotal();
+            strikes = book === game ? 0 : strikes + 1;
+            if (strikes >= 2)
+              alerts.raise('book_game_mismatch', 'usd1', { bookCents: book, gameCents: game });
+          })().catch((e: unknown) => log.error({ err: e }, 'reconcile loop'));
+        }, 60_000),
+      );
+    },
     stop: async () => {
       for (const t of timers) clearInterval(t);
+      await treasury.flush();
       price.stop();
       // Let in-flight passes finish their current transaction before closing the pool.
       await Promise.allSettled([deposits.processPending(), outbox.process()]);

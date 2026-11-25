@@ -27,6 +27,8 @@ export const L = {
   rake: 'revenue:rake:USD',
   expiredGold: 'revenue:expired_gold:USD',
   inPlay: 'liability:in_play:USD',
+  /** SOL owed to players whose withdrawal is queued or in flight. */
+  withdrawalsPending: 'liability:withdrawals_pending:SOL',
   player: (accountId: bigint): string => `liability:player:${accountId.toString()}:USD`,
 } as const;
 
@@ -41,6 +43,7 @@ const SYSTEM_ACCOUNTS: [string, LedgerKind, Currency][] = [
   [L.rake, 'revenue', 'USD'],
   [L.expiredGold, 'revenue', 'USD'],
   [L.inPlay, 'liability', 'USD'],
+  [L.withdrawalsPending, 'liability', 'SOL'],
 ];
 
 export interface PostingInput {
@@ -151,16 +154,23 @@ export interface ReservesSnapshot {
   cashLamports: bigint;
   /** Total owed to players (balances plus value currently in play), in cents. */
   liabilitiesCents: bigint;
+  /** SOL owed for queued or in-flight withdrawals. */
+  liabilitiesLamports: bigint;
 }
 
 export async function reservesSnapshot(q: Queryable): Promise<ReservesSnapshot> {
-  const r = await q.query<{ cash: bigint | null; liab: bigint | null }>(
+  const r = await q.query<{ cash: bigint | null; liab: bigint | null; liab_sol: bigint | null }>(
     `SELECT
        (SELECT COALESCE(sum(balance), 0) FROM ledger_balances WHERE kind = 'asset' AND currency = 'SOL')::NUMERIC(30,0) AS cash,
-       (SELECT COALESCE(-sum(balance), 0) FROM ledger_balances WHERE kind = 'liability' AND currency = 'USD')::NUMERIC(30,0) AS liab`,
+       (SELECT COALESCE(-sum(balance), 0) FROM ledger_balances WHERE kind = 'liability' AND currency = 'USD')::NUMERIC(30,0) AS liab,
+       (SELECT COALESCE(-sum(balance), 0) FROM ledger_balances WHERE kind = 'liability' AND currency = 'SOL')::NUMERIC(30,0) AS liab_sol`,
   );
   const row = r.rows[0];
-  return { cashLamports: row?.cash ?? 0n, liabilitiesCents: row?.liab ?? 0n };
+  return {
+    cashLamports: row?.cash ?? 0n,
+    liabilitiesCents: row?.liab ?? 0n,
+    liabilitiesLamports: row?.liab_sol ?? 0n,
+  };
 }
 
 /** Sum of all postings per currency; must always be zero. For audits and tests. */

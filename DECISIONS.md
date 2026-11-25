@@ -159,3 +159,52 @@ Replays are NDJSON files in `REPLAY_DIR`, one per arena per UTC hour, deleted af
   - The Terms are a versioned markdown file. The text is hashed after the company name and address are filled in. Editing a published version without bumping the version number stops the server from booting.
   - v1 is marked DRAFT FOR LEGAL REVIEW.
 - **Fee disclosure:** all four places from spec §13 are now present: Terms §5, a collapsed FAQ item near the bottom, the final how-to-play step, and the grey line under the deposit button.
+
+## 2026-11-25: Phase 5 (cashout, rake, withdrawals): owner decisions
+
+- **Server fault:** a fault mid-game credits the player everything the snake carried, with no fee. This resolves the OPEN item above.
+- **Minimum cashout:** a cashout below $0.50 gross is blocked. A partial cashout that would leave $0.01–$0.49 on the snake cashes out everything instead. The house only ever absorbs sub-cent rounding, never a live player's remainder.
+- **Partial cashout:** built and tested, but behind `FLAG_PARTIAL_CASHOUT` (default off). When on, Shift+Q or Shift-click asks for an amount, the banked part is paid less rake, and the rest stays on the snake with a smaller size cap.
+
+## 2026-11-25: Phase 5 interpretations
+
+- **Stale price:** the user's rule "block cashouts on a stale price" exists to prevent conversion at a stale rate. A cashout moves USD in play to the USD balance with no conversion, so it is never blocked by price. Withdrawals (USD → SOL) are blocked with `price_stale`, and deposits are queued.
+- **Who can play:** with a database configured, the $1 arena is paid. Guests can't spawn and get `sign_in_required`, so play value can never mix with real value. Entry also requires the current Terms to be accepted, an active account, and a balance of at least the stake.
+- **Ledger flow:**
+  - stake: player → `liability:in_play`
+  - cashout: in_play → player (net) + `revenue:rake`
+  - expired gold: in_play → `revenue:expired_gold`
+  - server-fault refund: in_play → player (full carried value)
+  - deaths and gold pickups move value within in_play and post nothing
+- **Durability:** the tick loop never waits on the database. Every value-out event is appended to `data/journal/usd1.ndjson` and fsync'd before the arena applies it, then posted asynchronously with retries. Every event carries a stable idempotency key, so on boot the journal is replayed and then rotated, and nothing posts twice.
+- **Restarts:**
+  - Every 5 s the arena writes gold on the ground and live paid snakes to `data/arena-state/usd1.json`.
+  - After a graceful shutdown, the gold is restored on boot (it stays in play).
+  - After a crash, the snakes in the last snapshot are refunded as a server fault, keyed `crash:<snapshotTime>:<snakeId>` so a refund can't repeat, and the gold is restored.
+  - Value that moved between the last snapshot and the crash is caught by the reconciliation alert for human review.
+- **Reconciliation:** once a minute, the ledger's in_play must equal the value in the arena plus journaled-but-unposted settlements. Two misses in a row raise `book_game_mismatch`.
+- **Settlement code is written twice:** `money/settleA.ts` uses the shared helpers and `money/settleB.ts` is an independent implementation. A property test requires them to agree on 100k random inputs, and checks that payout ≤ carried, net + rake = gross, and gross + remaining = carried. The arena uses A, and B exists only to check it.
+- **Cashout display:**
+  - The button shows "you receive $X", the net after the fee.
+  - The value label on the snake stays gross.
+  - The ring is a snapshot flag, so only players within interest range ever receive it.
+- **Withdrawal amounts:**
+  - The minimum withdrawal is $1.00.
+  - The USD amount converts to lamports at a fresh price (floored), and the 5,000-lamport network fee comes out of the amount sent.
+  - If the actual fee differs from the estimate, the difference is booked to `expense:network_fees`.
+- **Withdrawal requests:**
+  - Requests are idempotent on (account, client key). The client creates one key per form, so a double click or a retry pays once.
+  - A destination must be a valid, on-curve address that isn't ours.
+  - The outbox won't sign a withdrawal the hot wallet can't cover. It alerts `hot_insufficient` and waits for a top-up from cold.
+  - A transfer marked failed is reversed in full, automatically.
+  - Known gap: a transfer that fails on-chain still costs the hot wallet its fee, and that fee isn't booked yet. The book/chain check flags the difference.
+- **Hot→cold rebalancing:** it never moves SOL that queued withdrawals are owed. The cap is 20% of USD liabilities plus pending withdrawal lamports.
+- **Reserves:** reserves include pending SOL withdrawals, valued at the same price. A negative book cash balance is clamped to zero for display and raises an alert, instead of breaking the public page.
+- **Anti-abuse (safety config, on by default):**
+  - at least one paid game since the last credited deposit before any withdrawal (`WITHDRAW_REQUIRE_PLAY_AFTER_DEPOSIT`)
+  - at most 5 withdrawals and $1,000 per 24 h
+  - withdrawals rate-limited per account
+  - the same two accounts killing each other 10 times in a UTC day raises `suspicious_play` for human review. Enforcement stays a human decision, per spec.
+- **Payout feed:** `GET /api/payouts` is the public payout feed: settled withdrawals with amount, transaction hash and time, and no account details.
+- **Dev credit:** `pnpm dev:credit <email> <dollars>` credits play-test dollars locally while the devnet faucet needs a human. It refuses to run unless the database is local, `NODE_ENV=development` and the cluster is devnet. The credit is booked as owner capital, so the ledger balances, but reserves show it as unbacked.
+- **Acceptance:** the spec's "10 consecutive clean deposit, play, cashout, withdraw cycles with no manual intervention" passes as an automated test against real Postgres and a deterministic fake chain (`paid.test.ts`). It ends with a zero trial balance in both currencies, reserves ≥ 1.0 and no failure alerts. The same run on real devnet is still to do: it needs a funded payer and hot wallet.

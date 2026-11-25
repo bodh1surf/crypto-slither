@@ -61,6 +61,15 @@ const schema = z.object({
   /** Optional Discord/Slack-style webhook for operational alerts. */
   ALERT_WEBHOOK_URL: z.string().url().optional(),
 
+  // ---- Withdrawals (safety controls, on by default) ----
+  WITHDRAW_MIN_CENTS: z.coerce.bigint().default(100n),
+  WITHDRAW_MAX_PER_DAY: z.coerce.number().int().min(1).default(5),
+  WITHDRAW_MAX_CENTS_PER_DAY: z.coerce.bigint().default(100_000n),
+  /** Require at least one paid game since the last deposit before withdrawing (anti cycling). */
+  WITHDRAW_REQUIRE_PLAY_AFTER_DEPOSIT: bool.default(true),
+  MONEY_JOURNAL_DIR: z.string().default('./data/journal'),
+  ARENA_STATE_DIR: z.string().default('./data/arena-state'),
+
   // ---- Price ----
   PRICE_SOURCE: z.enum(['hermes', 'fixed']).default('hermes'),
   PYTH_HERMES_URL: z.string().url().default('https://hermes.pyth.network'),
@@ -92,6 +101,7 @@ const schema = z.object({
   FLAG_PRACTICE_ARENA: bool.default(false),
   FLAG_RESPONSIBLE_LIMITS: bool.default(false),
   FLAG_BATTLE_ROYALE: bool.default(false),
+  FLAG_PARTIAL_CASHOUT: bool.default(false),
 });
 
 export type Config = z.infer<typeof schema>;

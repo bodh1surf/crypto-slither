@@ -15,6 +15,7 @@ export interface Flags {
   practiceArena: boolean;
   responsibleLimits: boolean;
   battleRoyale: boolean;
+  partialCashout: boolean;
 }
 
 export function flagsFrom(c: Config): Flags {
@@ -29,6 +30,7 @@ export function flagsFrom(c: Config): Flags {
     practiceArena: c.FLAG_PRACTICE_ARENA,
     responsibleLimits: c.FLAG_RESPONSIBLE_LIMITS,
     battleRoyale: c.FLAG_BATTLE_ROYALE,
+    partialCashout: c.FLAG_PARTIAL_CASHOUT,
   };
 }
 

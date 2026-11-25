@@ -9,6 +9,7 @@ import {
   type Snapshot,
 } from '@arena/shared';
 import { AccountUi } from './account.js';
+import { CashoutUi } from './cashout.js';
 import { t } from './copy/index.js';
 import { DesktopInput } from './input.js';
 import { Interpolator } from './interp.js';
@@ -86,7 +87,10 @@ function connect(): void {
   net.connect(nameInput.value || 'Anonymous', sessionStorage.getItem('token'));
 }
 
+const cashoutUi = new CashoutUi((m) => net.control(m));
+
 function handleControl(m: ServerControl): void {
+  cashoutUi.handle(m);
   switch (m.t) {
     case 'welcome':
       if (m.token) sessionStorage.setItem('token', m.token);
@@ -114,6 +118,28 @@ function handleControl(m: ServerControl): void {
                 : t('diedBodyUnknown');
       $('deathMsg').textContent = msg;
       $('deathValue').textContent = t('carried', { value: formatUsd(cents(BigInt(m.valueCents))) });
+      death.hidden = false;
+      break;
+    }
+    case 'cashedOut':
+    case 'refunded': {
+      // A full cashout or a refund ends our snake without a death.
+      if (m.t === 'cashedOut' && m.remainingCents !== '0') break;
+      selfId = 0;
+      predictor.reset();
+      if (m.t === 'cashedOut') {
+        $('deathMsg').textContent = t('cashedOutTitle');
+        $('deathValue').textContent = t('cashedOutMsg', {
+          gross: formatUsd(cents(BigInt(m.grossCents))),
+          rake: formatUsd(cents(BigInt(m.rakeCents))),
+          net: formatUsd(cents(BigInt(m.netCents))),
+        });
+      } else {
+        $('deathMsg').textContent = t('refundedTitle');
+        $('deathValue').textContent = t('refundedMsg', {
+          value: formatUsd(cents(BigInt(m.cents))),
+        });
+      }
       death.hidden = false;
       break;
     }
@@ -199,6 +225,12 @@ function frame(now: number): void {
     camY = pts[1] ?? camY;
   }
   const snap = interp.latest;
+  const ownView = lastSnap?.snakes.find((x) => x.id === selfId);
+  cashoutUi.update(
+    cents(ownView?.valueCents ?? 0n),
+    lastSnap?.tick ?? 0,
+    selfId !== 0 && ownView !== undefined,
+  );
   renderer.draw({
     camX,
     camY,
@@ -240,6 +272,7 @@ void fetch('/api/terms', { credentials: 'same-origin' })
     const account = new AccountUi(moneyEnabled);
     // Reconnect the game socket so the server sees the new identity (the socket auto-reconnects on close).
     account.onIdentityChange = () => net.close();
+    cashoutUi.onBalanceChange = () => void account.refresh();
     await account.refresh();
     window.setInterval(() => void account.refresh(), 15_000);
   });

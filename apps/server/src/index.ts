@@ -17,6 +17,8 @@ import { FileReplay } from './game/replay.js';
 import { SessionManager } from './net/sessions.js';
 import { buildApp } from './server.js';
 import { startBank, type Bank } from './bank.js';
+import { ArenaStateStore } from './game/arenaState.js';
+import { flagsFrom } from './flags.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -25,21 +27,40 @@ async function main(): Promise<void> {
   const seed = config.ARENA_SEED ?? randomInt(0, 0xffffffff);
   const arenaId = 'usd1';
   const replay = new FileReplay(config.REPLAY_DIR, arenaId, config.REPLAY_RETENTION_DAYS);
-  const arena = new Arena({
-    id: arenaId,
-    seed,
-    log,
-    replay,
-    onPlayerGone: (p) => sessions.remove(p),
-  });
-  const loop = new FixedLoop(() => arena.tick());
-
   let bank: Bank | null = null;
   if (config.DATABASE_URL) {
     bank = await startBank(config, log);
   } else {
     log.warn('DATABASE_URL not set: guest play only, accounts and money disabled');
   }
+
+  const flags = flagsFrom(config);
+  const arena = new Arena({
+    id: arenaId,
+    seed,
+    log,
+    replay,
+    onPlayerGone: (p) => sessions.remove(p),
+    paid: bank !== null,
+    partialCashout: flags.partialCashout,
+    ...(bank
+      ? {
+          treasury: bank.treasury,
+          onSuspicious: (kind, details) => bank?.alerts.raise('suspicious_play', kind, details),
+        }
+      : {}),
+  });
+  const state = bank ? new ArenaStateStore(config.ARENA_STATE_DIR, arenaId) : null;
+  if (bank && state) {
+    const r = state.restore(arena, bank.treasury);
+    log.info(
+      { orbsCents: r.orbsCents.toString(), crashRefunds: r.crashRefunds },
+      'arena state restored',
+    );
+    bank.watchArena(arena);
+  }
+  const stateTimer = state ? setInterval(() => state.save(arena, false), 5000) : null;
+  const loop = new FixedLoop(() => arena.tick());
 
   const app = await buildApp({
     config,
@@ -75,7 +96,9 @@ async function main(): Promise<void> {
     app.stopAccepting();
     loop.stop();
     clearInterval(statsTimer);
+    if (stateTimer) clearInterval(stateTimer);
     const refunded = arena.shutdown(signal);
+    state?.save(arena, true);
     log.warn({ refunded, audit: arena.audit() }, 'arena drained');
     await replay.flush();
     await app.fastify.close(); // closes remaining sockets

@@ -20,7 +20,7 @@ import type { Db } from '../db/db.js';
 import { L, balanceOf, reservesSnapshot, type PostingInput } from '../ledger/ledger.js';
 import type { Logger } from '../logger.js';
 import type { PriceFeed } from '../price/price.js';
-import type { Chain } from './chain.js';
+import { BASE_FEE_LAMPORTS, type Chain } from './chain.js';
 import type { KeyStore } from './keystore.js';
 import { ChainOutbox, type TransferRow } from './outbox.js';
 
@@ -48,8 +48,18 @@ export function custodyPostings(row: TransferRow, fee: bigint): PostingInput[] {
         ...feeLegs,
         { code: L.hot, currency: 'SOL', amount: -(amt + fee) },
       ];
-    case 'withdrawal':
-      throw new Error('withdrawal settlement is defined in phase 5');
+    case 'withdrawal': {
+      // The player bore the estimated fee (sent = reserved - estimate). Any
+      // difference between estimated and actual fee is a house expense (or saving).
+      const reserved = amt + BASE_FEE_LAMPORTS;
+      const legs: PostingInput[] = [
+        { code: L.withdrawalsPending, currency: 'SOL', amount: reserved },
+        { code: L.hot, currency: 'SOL', amount: -(amt + fee) },
+      ];
+      const diff = fee - BASE_FEE_LAMPORTS;
+      if (diff !== 0n) legs.push({ code: L.networkFees, currency: 'SOL', amount: diff });
+      return legs;
+    }
   }
 }
 
@@ -57,6 +67,7 @@ export interface ReservesView {
   cashLamports: string;
   cashUsdCents: string | null;
   liabilitiesCents: string;
+  pendingWithdrawalLamports: string;
   /** cash / liabilities in basis points (10000 = 1.0). null when nothing is owed or no fresh price. */
   ratioBps: string | null;
   priceMicroUsd: string | null;
@@ -86,15 +97,22 @@ export class Custody {
   async reserves(): Promise<ReservesView> {
     const r = await reservesSnapshot(this.d.db);
     const q = this.d.price.fresh();
-    const cashUsd = q ? lamportsToCentsFloor(lamports(r.cashLamports), q.price) : null;
+    if (r.cashLamports < 0n) {
+      this.d.alerts.raise('book_chain_mismatch', 'negative-cash', { cashLamports: r.cashLamports });
+    }
+    const cashSafe = r.cashLamports > 0n ? r.cashLamports : 0n;
+    const cashUsd = q ? lamportsToCentsFloor(lamports(cashSafe), q.price) : null;
+    const solLiabSafe = r.liabilitiesLamports > 0n ? r.liabilitiesLamports : 0n;
+    // Pending withdrawals are owed in SOL; value them at the same price.
+    const solLiabUsd = q ? lamportsToCentsFloor(lamports(solLiabSafe), q.price) : 0n;
+    const totalLiab = r.liabilitiesCents + solLiabUsd;
     const ratio =
-      cashUsd !== null && r.liabilitiesCents > 0n
-        ? mulDivFloor(cashUsd, 10000n, r.liabilitiesCents)
-        : null;
+      cashUsd !== null && totalLiab > 0n ? mulDivFloor(cashUsd, 10000n, totalLiab) : null;
     return {
       cashLamports: r.cashLamports.toString(),
       cashUsdCents: cashUsd?.toString() ?? null,
-      liabilitiesCents: r.liabilitiesCents.toString(),
+      liabilitiesCents: totalLiab.toString(),
+      pendingWithdrawalLamports: r.liabilitiesLamports.toString(),
       ratioBps: ratio?.toString() ?? null,
       priceMicroUsd: q?.price.toString() ?? null,
       pricePublishTimeMs: q?.publishTimeMs ?? null,
@@ -139,10 +157,11 @@ export class Custody {
   private async rebalanceHot(): Promise<void> {
     const q = this.d.price.fresh();
     if (!q) return;
-    const { liabilitiesCents } = await reservesSnapshot(this.d.db);
+    const { liabilitiesCents, liabilitiesLamports } = await reservesSnapshot(this.d.db);
     const hot = await balanceOf(this.d.db, L.hot);
     const capCents = mulDivFloor(liabilitiesCents, this.d.cfg.hotMaxLiabilityBps, 10000n);
-    const capLamports = centsToLamportsFloor(cents(capCents), q.price);
+    // Never move out SOL already promised to queued withdrawals.
+    const capLamports = centsToLamportsFloor(cents(capCents), q.price) + liabilitiesLamports;
     if (hot <= capLamports) return;
     if (!this.d.cfg.coldAddress) {
       this.d.alerts.raise('hot_over_cap', 'no-cold-wallet', { hotLamports: hot, capLamports });

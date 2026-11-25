@@ -16,7 +16,8 @@
     "acceptance:divergence": "tsx tools/acceptance-divergence.ts",
     "bots": "tsx tools/headless-clients.ts",
     "dev:db": "tsx tools/dev-db.ts",
-    "devnet:deposit": "tsx tools/devnet-deposit.ts"
+    "devnet:deposit": "tsx tools/devnet-deposit.ts",
+    "dev:credit": "tsx tools/dev-credit.ts"
   },
   "devDependencies": {
     "@arena/shared": "workspace:*",

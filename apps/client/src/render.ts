@@ -184,6 +184,18 @@ export class Renderer {
     }
     ctx.globalAlpha = 1;
 
+    // Cashout ring: only sent to players near this snake.
+    if ((sn.flags & SNAKE_FLAG.cashingOut) !== 0) {
+      ctx.strokeStyle = '#f5c542';
+      ctx.lineWidth = 4;
+      ctx.setLineDash([10, 8]);
+      ctx.lineDashOffset = -s.now / 30;
+      ctx.beginPath();
+      ctx.arc(hx, hy, r * 2.6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
     // Gross carried value above the snake, visible to everyone in view.
     ctx.font = 'bold 18px system-ui, sans-serif';
     ctx.textAlign = 'center';

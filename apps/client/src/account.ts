@@ -3,8 +3,9 @@
  * and trust footer. Plain DOM; every string comes from copy/en.ts.
  */
 import qrcode from 'qrcode-generator';
-import { cents, formatUsd } from '@arena/shared';
+import { cents, formatSol, formatUsd, lamports } from '@arena/shared';
 import { t } from './copy/index.js';
+import type { CopyKey } from './copy/en.js';
 
 interface Me {
   accountId: string;
@@ -366,7 +367,88 @@ export class AccountUi {
         list.append(el('li', { textContent: `${h.amount}${value} · ${status}` }));
       }
     nodes.push(el('h3', { textContent: t('depositHistory') }), list);
+    nodes.push(...(await this.withdrawSection()));
     this.open(...nodes);
+  }
+
+  private async withdrawSection(): Promise<Node[]> {
+    const amount = el('input', { placeholder: t('withdrawAmount'), inputMode: 'decimal' });
+    const address = el('input', {
+      placeholder: t('withdrawAddress'),
+      autocomplete: 'off',
+      spellcheck: false,
+    });
+    const msg = el('p', { className: 'muted' });
+    // One key per form: a double click or a retry after a network error cannot pay twice.
+    let clientKey = crypto.randomUUID();
+    const submit = el('button', {
+      type: 'submit',
+      className: 'primary',
+      textContent: t('withdrawButton'),
+    });
+    const form = el(
+      'form',
+      { className: 'stack withdraw' },
+      el('h3', { textContent: t('withdrawTitle') }),
+      amount,
+      address,
+      submit,
+      el('p', { className: 'fee-line', textContent: t('withdrawNote') }),
+      msg,
+    );
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const c = Math.round(Number(amount.value) * 100);
+      if (!Number.isInteger(c) || c <= 0) {
+        msg.textContent = t('wd_invalid_amount');
+        return;
+      }
+      submit.disabled = true;
+      const r = await api<{ error?: string }>('/api/wallet/withdraw', {
+        method: 'POST',
+        body: { amountCents: String(c), toAddress: address.value.trim(), clientKey },
+      });
+      submit.disabled = false;
+      if (!r.ok) {
+        msg.textContent = t(`wd_${r.data.error ?? 'invalid_key'}` as CopyKey);
+        return;
+      }
+      msg.textContent = t('withdrawQueued');
+      clientKey = crypto.randomUUID();
+      amount.value = '';
+      await this.refresh();
+    };
+    const hist =
+      await api<{ amountCents: string; status: string; signature: string | null; at: string }[]>(
+        '/api/wallet/withdrawals',
+      );
+    const list = el('ul', { className: 'history' });
+    for (const h of hist.ok ? hist.data : []) {
+      const sig = h.signature ? ` · ${h.signature.slice(0, 10)}…` : '';
+      list.append(
+        el('li', { textContent: `${formatUsd(cents(BigInt(h.amountCents)))} · ${h.status}${sig}` }),
+      );
+    }
+    return [form, el('h3', { textContent: t('withdrawHistory') }), list];
+  }
+
+  private async showPayouts(): Promise<void> {
+    const r = await api<{ sol: string; signature: string; at: string }[]>('/api/payouts');
+    const list = el('ul', { className: 'history' });
+    if (!r.ok || r.data.length === 0)
+      list.append(el('li', { className: 'muted', textContent: t('noPayouts') }));
+    for (const p of r.ok ? r.data : []) {
+      const sol = formatSol(lamports(BigInt(p.sol)));
+      list.append(
+        el(
+          'li',
+          {},
+          `${new Date(p.at).toLocaleString()} · ${sol} · `,
+          el('code', { textContent: p.signature, title: p.signature }),
+        ),
+      );
+    }
+    this.open(el('h2', { textContent: t('payouts') }), list);
   }
 
   // ------------------------------------------------------ how-to / FAQ
@@ -410,6 +492,12 @@ export class AccountUi {
         className: 'link',
         textContent: t('terms'),
         onclick: () => void this.showTerms(false),
+      }),
+      ' · ',
+      el('button', {
+        className: 'link',
+        textContent: t('payouts'),
+        onclick: () => void this.showPayouts(),
       }),
       ` · ${t('reservesRatio', { ratio })} · ${t('hotWallet')} `,
       el('code', {

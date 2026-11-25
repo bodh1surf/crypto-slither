@@ -92,6 +92,53 @@ export const en = {
   hotWallet: 'Hot wallet',
   terms: 'Terms',
   practiceFooter: 'Devnet build: no real money.',
+  payouts: 'Payouts',
+  noPayouts: 'No payouts yet.',
+
+  // ---- Cashout ----
+  cashoutButton: 'Cash out (Q) · you receive {net}',
+  cashoutCounting: 'Cashing out… {secs}s · stay alive (Q to cancel)',
+  cashoutCooldown: 'Cash out (wait…)',
+  cashoutMin: 'Cash out from $0.50',
+  partialPrompt: 'Amount to bank in dollars (the rest stays on your snake):',
+  cashedOutMsg: 'Cashed out {gross}: fee {rake}, you received {net}.',
+  cashedOutTitle: 'Cashed out',
+  refundedTitle: 'Server problem: refunded',
+  refundedMsg: 'Server problem: {value} credited to your balance, no fee.',
+  cashoutReject_not_alive: 'You need a live snake to cash out.',
+  cashoutReject_already: 'A cashout is already counting down.',
+  cashoutReject_cooldown: 'Wait a moment before starting another cashout.',
+  cashoutReject_below_minimum: 'The minimum cashout is $0.50.',
+  cashoutReject_invalid_amount: 'That amount cannot be cashed out.',
+  cashoutReject_partial_disabled: 'Partial cashout is not available yet.',
+  cashoutReject_unpaid_arena: 'This arena does not pay out.',
+  entryReject_sign_in_required: 'Sign in and deposit to play this arena.',
+  entryReject_insufficient_balance:
+    'Your balance is below the $1.00 stake. Open Wallet to deposit.',
+  entryReject_terms_required: 'Please accept the current Terms to play.',
+  entryReject_account_unavailable: 'This account cannot play right now.',
+  entryReject_unavailable: 'Entry is unavailable right now. Please try again.',
+
+  // ---- Withdraw ----
+  withdrawTitle: 'Withdraw',
+  withdrawAmount: 'Amount in dollars',
+  withdrawAddress: 'Your Solana address',
+  withdrawButton: 'Withdraw',
+  withdrawNote:
+    'Paid in SOL at the current price. The network fee (about 0.000005 SOL) is deducted from the amount sent. Minimum $1.00.',
+  withdrawQueued: 'Withdrawal requested. It usually arrives within a minute.',
+  withdrawHistory: 'Recent withdrawals',
+  wd_invalid_address: 'That is not a valid Solana wallet address.',
+  wd_own_address: 'You cannot withdraw to one of our addresses.',
+  wd_below_minimum: 'The minimum withdrawal is $1.00.',
+  wd_price_stale: 'Withdrawals are paused until we have a current SOL price. Try again shortly.',
+  wd_insufficient_balance: 'That is more than your balance.',
+  wd_daily_count_limit: 'Daily withdrawal limit reached. Try again tomorrow.',
+  wd_daily_amount_limit: 'That would exceed the daily withdrawal amount limit.',
+  wd_play_required: 'Play at least one game after a deposit before withdrawing.',
+  wd_invalid_key: 'Something went wrong. Please try again.',
+  wd_rate_limited: 'Too many requests. Wait a minute.',
+  wd_invalid_amount: 'Enter an amount in dollars, for example 5.00.',
 } as const;
 
 export type CopyKey = keyof typeof en;

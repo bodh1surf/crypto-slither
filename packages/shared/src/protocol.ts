@@ -222,7 +222,26 @@ export type ClientControl =
   | { t: 'hello'; v: number; name: string; token?: string }
   | { t: 'ping'; c: number }
   | { t: 'respawn' }
-  | { t: 'telemetry'; divergencePx: number };
+  | { t: 'telemetry'; divergencePx: number }
+  /** Start a cashout. amountCents (decimal string) = partial cashout; omitted = everything. */
+  | { t: 'cashout'; amountCents?: string }
+  | { t: 'cashoutCancel' };
+
+export type CashoutRejectReason =
+  | 'not_alive'
+  | 'already'
+  | 'cooldown'
+  | 'below_minimum'
+  | 'invalid_amount'
+  | 'partial_disabled'
+  | 'unpaid_arena';
+
+export type EntryRejectReason =
+  | 'sign_in_required'
+  | 'insufficient_balance'
+  | 'terms_required'
+  | 'account_unavailable'
+  | 'unavailable';
 
 export interface RosterEntry {
   id: number;
@@ -246,7 +265,20 @@ export type ServerControl =
   | { t: 'roster'; add: RosterEntry[]; remove: number[] }
   | { t: 'kicked'; reason: 'new_session' | 'protocol' | 'shutdown' | 'rate_limited' }
   | { t: 'pong'; c: number; s: number }
-  | { t: 'error'; code: string; message: string };
+  | { t: 'error'; code: string; message: string }
+  | { t: 'cashoutStarted'; endsAtTick: number; amountCents: string | null }
+  | { t: 'cashoutCancelled'; cooldownUntilTick: number }
+  | { t: 'cashoutRejected'; reason: CashoutRejectReason }
+  | {
+      t: 'cashedOut';
+      grossCents: string;
+      rakeCents: string;
+      netCents: string;
+      remainingCents: string;
+    }
+  | { t: 'entryRejected'; reason: EntryRejectReason }
+  | { t: 'refunded'; cents: string; reason: 'server_fault' }
+  | { t: 'arena'; tier: string; paid: boolean; stakeCents: string; partialCashout: boolean };
 
 export const NAME_MAX = 16;
 
@@ -285,6 +317,15 @@ export function parseClientControl(text: string): ClientControl | null {
       return typeof m['divergencePx'] === 'number' && Number.isFinite(m['divergencePx'])
         ? { t: 'telemetry', divergencePx: m['divergencePx'] }
         : null;
+    case 'cashout': {
+      const a = m['amountCents'];
+      if (a === undefined) return { t: 'cashout' };
+      return typeof a === 'string' && /^[1-9][0-9]{0,12}$/.test(a)
+        ? { t: 'cashout', amountCents: a }
+        : null;
+    }
+    case 'cashoutCancel':
+      return { t: 'cashoutCancel' };
     default:
       return null;
   }

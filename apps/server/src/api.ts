@@ -24,6 +24,7 @@ import { playerBalanceCents } from './ledger/ledger.js';
 import type { RateLimiter } from './net/rateLimit.js';
 import type { Custody } from './solana/custody.js';
 import { extractSignatures, type DepositService } from './solana/deposits.js';
+import type { WithdrawalService } from './solana/withdrawals.js';
 
 export const SESSION_COOKIE = 'sid';
 
@@ -33,7 +34,8 @@ export interface ApiDeps {
   terms: TermsDoc;
   deposits: DepositService;
   custody: Custody;
-  limiters: { auth: RateLimiter; depositAddr: RateLimiter };
+  withdrawals: WithdrawalService;
+  limiters: { auth: RateLimiter; depositAddr: RateLimiter; withdraw: RateLimiter };
 }
 
 declare module 'fastify' {
@@ -224,6 +226,39 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
       at: x.detected_at.toISOString(),
     }));
   });
+
+  app.post('/api/wallet/withdraw', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    if (!(await d.limiters.withdraw.take(`wd:${acc.accountId.toString()}`))) {
+      return reply.code(429).send({ error: 'rate_limited' });
+    }
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const amount = str(b['amountCents'], 15);
+    if (!/^[1-9][0-9]{0,12}$/.test(amount))
+      return reply.code(400).send({ error: 'invalid_amount' });
+    const res = await d.withdrawals.request(
+      acc.accountId,
+      {
+        amountCents: BigInt(amount),
+        toAddress: str(b['toAddress'], 60),
+        clientKey: str(b['clientKey'], 64),
+      },
+      req.ip,
+    );
+    if (!res.ok)
+      return reply.code(res.error === 'price_stale' ? 503 : 400).send({ error: res.error });
+    return res;
+  });
+
+  app.get('/api/wallet/withdrawals', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    return d.withdrawals.history(acc.accountId);
+  });
+
+  // Public: live payout feed with transaction hashes.
+  app.get('/api/payouts', async () => d.withdrawals.payoutFeed());
 
   // ---------------------------------------------------- provider webhook
   app.post('/webhooks/helius', { bodyLimit: 2 * 1024 * 1024 }, async (req, reply) => {

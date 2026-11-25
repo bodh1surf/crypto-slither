@@ -51,7 +51,8 @@ All configuration is environment variables; see `.env.example`. Features that ha
   - phases 1 and 2: tick loop, movement, food, collision, growth, gold, disconnect grace, one session per account, graceful shutdown
   - phase 3: player-count wall, the full spawn algorithm, spawn protection
   - phase 4: accounts (18+ and versioned Terms acceptance), double-entry ledger, per-account devnet deposit addresses, webhook deposits credited at finalized, sweeps, hot/cold cap, reserves, alerts
-- **Not started:** phase 5: cashout countdown, rake, withdrawals.
+  - phase 5: paid $1 arena, the 3 s cashout countdown with cancel and cooldown, 10% rake with caps, partial cashout (flag off), fee-free refunds on server faults (graceful or crash), withdrawals through the outbox, public payout feed
+- **Next (spec phases 6–8):** 1,000-bot load test, practice arena, cosmetics, minimap, mobile controls, mainnet.
 
 ## Money side (local)
 

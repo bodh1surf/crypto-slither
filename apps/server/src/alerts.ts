@@ -14,7 +14,11 @@ export type AlertKind =
   | 'deposit_stuck'
   | 'book_chain_mismatch'
   | 'helius_registration_failed'
-  | 'below_minimum_deposit';
+  | 'below_minimum_deposit'
+  | 'hot_insufficient'
+  | 'book_game_mismatch'
+  | 'suspicious_play'
+  | 'settlement_unposted';
 
 export interface AlertSink {
   raise(kind: AlertKind, key: string, details: Record<string, unknown>): void;

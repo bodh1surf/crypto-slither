@@ -5,8 +5,12 @@
  * Tick order: inputs -> movement -> collisions -> deaths/spill -> pickups ->
  * wall -> orb expiry -> pellet refill -> disconnect timeouts -> snapshots.
  */
+import { randomUUID } from 'node:crypto';
 import {
   BOOST_BURN_INTERVAL,
+  CASHOUT_RECLICK_COOLDOWN_TICKS,
+  CASHOUT_TICKS,
+  TIERS,
   BOOST_BURN_MASS,
   CHANCE_STREAMS,
   Chance,
@@ -34,6 +38,7 @@ import {
   maxMassForValue,
   splitExact,
   stepSnake,
+  type CashoutRejectReason,
   type ClientControl,
   type DeathReason,
   type InputMsg,
@@ -42,11 +47,14 @@ import {
   type OrbView,
   type PelletView,
   type SnakeView,
+  type Tier,
   type UsdCents,
 } from '@arena/shared';
+import { settleA } from '../money/settleA.js';
 import type { Logger } from '../logger.js';
 import type { Player } from '../net/sessions.js';
 import type { GameHost } from './host.js';
+import { playTreasury, type Treasury } from './treasury.js';
 import { nullReplay, type ReplaySink } from './replay.js';
 import { chooseSpawn, type BodyRef } from './spawn.js';
 import { ItemGrid, PointGrid } from './spatial.js';
@@ -67,6 +75,11 @@ export interface Snake {
   boosting: boolean;
   boostTicks: number;
   kills: number;
+  /** Ledger account of a paid snake; null for play-value snakes. */
+  accountId: bigint | null;
+  /** Active cashout countdown. */
+  cashout: { endsAt: number; requested: UsdCents | null; correlationId: string } | null;
+  cashoutCooldownUntil: number;
 }
 
 interface Pellet {
@@ -90,7 +103,11 @@ export interface ValueAudit {
   inOrbs: bigint;
   houseExpired: bigint;
   refunded: bigint;
+  /** Gross value that left the arena through completed cashouts. */
+  cashedOut: bigint;
 }
+
+export type SuspicionKind = 'pair_kills';
 
 export interface ArenaOptions {
   id: string;
@@ -99,6 +116,24 @@ export interface ArenaOptions {
   replay?: ReplaySink;
   /** Removes a fully gone player from the session table. */
   onPlayerGone?: (p: Player) => void;
+  /** Stake tier. Defaults to the $1 tier. */
+  tier?: Tier;
+  /** Paid arena: entry debits the stake from the account; guests cannot play. */
+  paid?: boolean;
+  treasury?: Treasury;
+  /** FLAG_PARTIAL_CASHOUT. */
+  partialCashout?: boolean;
+  /** Statistical flags for human review (collusion etc.). */
+  onSuspicious?: (kind: SuspicionKind, details: Record<string, unknown>) => void;
+}
+
+/** Same pair of accounts killing each other this many times in a UTC day raises a flag. */
+const PAIR_KILL_FLAG = 10;
+
+/** Signed-in players are keyed `acct:<id>`; guests have random tokens. */
+export function accountIdOf(p: Player): bigint | null {
+  const m = /^acct:(\d+)$/.exec(p.accountKey);
+  return m ? BigInt(m[1] as string) : null;
 }
 
 const COLLIDE_CELL = 96;
@@ -129,14 +164,25 @@ export class Arena implements GameHost {
   private lastTickCost = 0;
   private frozen = false;
   private tickInputs: [number, number, number, number][] = [];
+  private readonly pendingEntries = new Set<Player>();
+  private readonly pairKills = new Map<string, number>();
+  private pairDay = '';
+  readonly tier: Tier;
+  readonly paid: boolean;
+  private readonly treasury: Treasury;
 
-  // Value accounting (play value in phases 1-3).
+  // Value accounting: everything that entered the arena is in a snake, an orb,
+  // or has left through expiry, a fault refund, or a cashout.
   private minted = 0n;
   private houseExpired = 0n;
   private refunded = 0n;
+  private cashedOut = 0n;
 
   constructor(private readonly opts: ArenaOptions) {
     this.log = opts.log.child({ arena: opts.id });
+    this.tier = opts.tier ?? TIERS.usd1;
+    this.paid = opts.paid ?? false;
+    this.treasury = opts.treasury ?? playTreasury;
     this.replay = opts.replay ?? nullReplay;
     this.chance = new Chance(opts.seed, (stream, counter, seed) => {
       this.replay.write({ k: 'seed', tick: this.tickNo, stream, counter, seed });
@@ -158,7 +204,23 @@ export class Arena implements GameHost {
       add: [...this.snakes.values()].map((s) => ({ id: s.id, name: s.player.name })),
       remove: [],
     });
-    if (resumed && sn) p.send({ t: 'spawned', snakeId: sn.id });
+    p.send({
+      t: 'arena',
+      tier: this.tier.id,
+      paid: this.paid,
+      stakeCents: this.tier.stake.toString(),
+      partialCashout: this.opts.partialCashout === true,
+    });
+    if (resumed && sn) {
+      p.send({ t: 'spawned', snakeId: sn.id });
+      if (sn.cashout) {
+        p.send({
+          t: 'cashoutStarted',
+          endsAtTick: sn.cashout.endsAt,
+          amountCents: sn.cashout.requested?.toString() ?? null,
+        });
+      }
+    }
   }
 
   disconnected(p: Player): void {
@@ -190,11 +252,176 @@ export class Arena implements GameHost {
 
   control(p: Player, m: ClientControl): void {
     if (m.t === 'respawn') {
-      if (!this.byPlayer.has(p) && !this.frozen) this.spawn(p);
+      if (this.byPlayer.has(p) || this.frozen || this.pendingEntries.has(p)) return;
+      if (!this.paid) {
+        this.spawn(p);
+        return;
+      }
+      this.requestPaidEntry(p);
+    } else if (m.t === 'cashout') {
+      this.startCashout(p, m.amountCents);
+    } else if (m.t === 'cashoutCancel') {
+      const sn = this.byPlayer.get(p);
+      if (sn?.cashout) {
+        sn.cashout = null;
+        sn.cashoutCooldownUntil = this.tickNo + CASHOUT_RECLICK_COOLDOWN_TICKS;
+        p.send({ t: 'cashoutCancelled', cooldownUntilTick: sn.cashoutCooldownUntil });
+      }
     } else if (m.t === 'telemetry') {
       p.telemetry.lastDivergencePx = m.divergencePx;
       p.telemetry.maxDivergencePx = Math.max(p.telemetry.maxDivergencePx, m.divergencePx);
     }
+  }
+
+  // ---------------------------------------------------------- paid entry
+
+  private requestPaidEntry(p: Player): void {
+    const accountId = accountIdOf(p);
+    if (accountId === null) {
+      p.send({ t: 'entryRejected', reason: 'sign_in_required' });
+      return;
+    }
+    const correlationId = randomUUID();
+    this.pendingEntries.add(p);
+    void this.treasury.enter(accountId, this.tier.stake, correlationId).then((res) => {
+      this.pendingEntries.delete(p);
+      if (!res.ok) {
+        p.send({ t: 'entryRejected', reason: res.reason });
+        return;
+      }
+      if (this.frozen || this.byPlayer.has(p) || !this.players.has(p)) {
+        // The stake is in play but we cannot spawn: give it straight back, no fee.
+        this.recordFaultRefund(accountId, this.tier.stake, 0, correlationId);
+        p.send({ t: 'refunded', cents: this.tier.stake.toString(), reason: 'server_fault' });
+        return;
+      }
+      const sn = this.spawn(p, this.tier.stake, accountId);
+      this.log.info(
+        {
+          correlationId,
+          snake: sn.id,
+          accountId: accountId.toString(),
+          stake: this.tier.stake.toString(),
+        },
+        'paid entry',
+      );
+    });
+  }
+
+  // ------------------------------------------------------------- cashout
+
+  private startCashout(p: Player, amountCents: string | undefined): void {
+    const sn = this.byPlayer.get(p);
+    const reject = (reason: CashoutRejectReason): void => p.send({ t: 'cashoutRejected', reason });
+    if (!sn) return reject('not_alive');
+    if (sn.cashout) return reject('already');
+    if (this.tickNo < sn.cashoutCooldownUntil) return reject('cooldown');
+    let requested: UsdCents | null = null;
+    if (amountCents !== undefined) {
+      if (this.opts.partialCashout !== true) return reject('partial_disabled');
+      requested = cents(BigInt(amountCents));
+    }
+    // Validate now so the player learns immediately; the amount is fixed at completion.
+    const check = settleA({
+      carried: sn.value,
+      requested,
+      rakeBps: this.tier.rakeBps,
+      rakeCap: this.tier.rakeCap,
+    });
+    if (!check.ok) return reject(check.reason);
+    sn.cashout = { endsAt: this.tickNo + CASHOUT_TICKS, requested, correlationId: randomUUID() };
+    p.send({
+      t: 'cashoutStarted',
+      endsAtTick: sn.cashout.endsAt,
+      amountCents: requested?.toString() ?? null,
+    });
+  }
+
+  /** Runs after collisions: a snake must be alive when its countdown reaches zero. */
+  private completeCashouts(): void {
+    for (const sn of [...this.snakes.values()]) {
+      const co = sn.cashout;
+      if (!co || this.tickNo < co.endsAt) continue;
+      sn.cashout = null;
+      const res = settleA({
+        carried: sn.value,
+        requested: co.requested,
+        rakeBps: this.tier.rakeBps,
+        rakeCap: this.tier.rakeCap,
+      });
+      if (!res.ok) {
+        sn.player.send({ t: 'cashoutRejected', reason: res.reason });
+        continue;
+      }
+      if (sn.accountId !== null) {
+        // Journaled (fsync) before the value leaves the snake.
+        this.treasury.record({
+          kind: 'cashout',
+          key: `cashout:${co.correlationId}`,
+          correlationId: co.correlationId,
+          accountId: sn.accountId.toString(),
+          gross: res.gross.toString(),
+          rake: res.rake.toString(),
+          net: res.net.toString(),
+          tick: this.tickNo,
+          snakeId: sn.id,
+        });
+      }
+      this.cashedOut += res.gross;
+      sn.value = res.remaining;
+      this.replay.write({
+        k: 'cashout',
+        tick: this.tickNo,
+        snake: sn.id,
+        gross: res.gross,
+        rake: res.rake,
+        net: res.net,
+        remaining: res.remaining,
+      });
+      this.log.info(
+        {
+          correlationId: co.correlationId,
+          snake: sn.id,
+          gross: res.gross.toString(),
+          rake: res.rake.toString(),
+          net: res.net.toString(),
+          remaining: res.remaining.toString(),
+        },
+        'cashout completed',
+      );
+      sn.player.send({
+        t: 'cashedOut',
+        grossCents: res.gross.toString(),
+        rakeCents: res.rake.toString(),
+        netCents: res.net.toString(),
+        remainingCents: res.remaining.toString(),
+      });
+      if (res.remaining === 0n) {
+        // Leaves the arena: no death, no spill.
+        this.removeSnake(sn);
+        this.wall.onPlayerRemoved(this.snakes.size);
+      } else {
+        const cap = maxMassForValue(sn.value);
+        if (sn.motion.mass > cap) sn.motion.mass = cap;
+      }
+    }
+  }
+
+  private recordFaultRefund(
+    accountId: bigint,
+    amount: UsdCents,
+    snakeId: number,
+    correlationId: string,
+  ): void {
+    this.treasury.record({
+      kind: 'fault_refund',
+      key: `fault:${correlationId}`,
+      correlationId,
+      accountId: accountId.toString(),
+      amount: amount.toString(),
+      tick: this.tickNo,
+      snakeId,
+    });
   }
 
   stats(): Record<string, number> {
@@ -220,20 +447,34 @@ export class Arena implements GameHost {
       inOrbs,
       houseExpired: this.houseExpired,
       refunded: this.refunded,
+      cashedOut: this.cashedOut,
     };
+  }
+
+  pendingEntryCount(): number {
+    return this.pendingEntries.size;
+  }
+
+  /** Value in the arena that the ledger's in_play liability should match. */
+  valueInPlay(): bigint {
+    const a = this.audit();
+    return a.inSnakes + a.inOrbs;
   }
 
   /**
    * Graceful shutdown: freeze, then end every live snake as a server fault.
-   * The stake is refunded in full with no fee (ledger posting arrives in phase 4).
+   * The player is credited everything the snake carried, with no fee
+   * (owner decision, DECISIONS.md). Orbs on the ground stay in play and are
+   * persisted by the caller so they can be restored on restart.
    */
   shutdown(reason: string): number {
     this.frozen = true;
     let n = 0;
     for (const sn of [...this.snakes.values()]) {
-      // Phases 1-3 carry play value only. How carried gold above the stake is
-      // settled on a server fault is an open money-path question (DECISIONS.md);
-      // until settled, the whole carried value is recorded as ended-by-fault.
+      if (sn.accountId !== null && sn.value > 0n) {
+        this.recordFaultRefund(sn.accountId, sn.value, sn.id, randomUUID());
+        sn.player.send({ t: 'refunded', cents: sn.value.toString(), reason: 'server_fault' });
+      }
       this.refunded += sn.value;
       this.log.info(
         {
@@ -262,7 +503,11 @@ export class Arena implements GameHost {
 
   // ------------------------------------------------------------------ spawn
 
-  spawn(p: Player): Snake {
+  spawn(
+    p: Player,
+    stakeIn: UsdCents = cents(PLAY_VALUE_CENTS),
+    accountId: bigint | null = null,
+  ): Snake {
     const bodies: BodyRef[] = [...this.snakes.values()].map((s) => s.motion);
     const rng = this.chance.stream(CHANCE_STREAMS.spawn);
     const choice = chooseSpawn(
@@ -270,7 +515,7 @@ export class Arena implements GameHost {
       rng,
     );
     const id = this.allocSnakeId();
-    const stake = cents(PLAY_VALUE_CENTS);
+    const stake = stakeIn;
     const sn: Snake = {
       id,
       player: p,
@@ -289,6 +534,9 @@ export class Arena implements GameHost {
       boosting: false,
       boostTicks: 0,
       kills: 0,
+      accountId,
+      cashout: null,
+      cashoutCooldownUntil: 0,
     };
     this.minted += stake;
     this.snakes.set(id, sn);
@@ -339,6 +587,7 @@ export class Arena implements GameHost {
     this.moveSnakes();
     this.rebuildGrids();
     this.resolveCollisions();
+    this.completeCashouts();
     this.pickups();
     this.wall.update(this.snakes.size);
     this.keepOrbsInside();
@@ -486,7 +735,10 @@ export class Arena implements GameHost {
   }
 
   private kill(sn: Snake, reason: DeathReason, killer: Snake | null): void {
-    if (killer && this.snakes.has(killer.id)) killer.kills++;
+    if (killer && this.snakes.has(killer.id)) {
+      killer.kills++;
+      this.countPairKill(killer, sn);
+    }
     const carried = sn.value;
     this.spill(sn);
     const head = { x: sn.motion.points[0] as number, y: sn.motion.points[1] as number };
@@ -507,6 +759,29 @@ export class Arena implements GameHost {
     });
     this.removeSnake(sn);
     this.wall.onPlayerRemoved(this.snakes.size);
+  }
+
+  /** Repeated kills between the same two accounts are a collusion signal (flag only; humans review). */
+  private countPairKill(killer: Snake, victim: Snake): void {
+    if (killer.accountId === null || victim.accountId === null) return;
+    const day = new Date().toISOString().slice(0, 10);
+    if (day !== this.pairDay) {
+      this.pairDay = day;
+      this.pairKills.clear();
+    }
+    const [a, b] =
+      killer.accountId < victim.accountId
+        ? [killer.accountId, victim.accountId]
+        : [victim.accountId, killer.accountId];
+    const k = `${a.toString()}:${b.toString()}`;
+    const n = (this.pairKills.get(k) ?? 0) + 1;
+    this.pairKills.set(k, n);
+    if (n === PAIR_KILL_FLAG)
+      this.opts.onSuspicious?.('pair_kills', {
+        accounts: [a.toString(), b.toString()],
+        kills: n,
+        day,
+      });
   }
 
   private removeSnake(sn: Snake): void {
@@ -587,13 +862,54 @@ export class Arena implements GameHost {
 
   /** Uncollected orbs expire after 5 minutes; their value goes to the house. */
   private expireOrbs(): void {
+    let total = 0n;
     for (const o of this.orbs.values()) {
       if (o.expiresAt > this.tickNo) break; // insertion order == expiry order
       this.orbs.delete(o.id);
       this.orbGrid.remove(o);
-      this.houseExpired += o.value;
+      total += o.value;
       this.replay.write({ k: 'orbExpired', tick: this.tickNo, orb: o.id, value: o.value });
     }
+    if (total === 0n) return;
+    this.houseExpired += total;
+    if (this.paid) {
+      const correlationId = randomUUID();
+      this.treasury.record({
+        kind: 'orb_expired',
+        key: `expired:${correlationId}`,
+        correlationId,
+        amount: total.toString(),
+        tick: this.tickNo,
+      });
+    }
+  }
+
+  // ------------------------------------------------- persistence of gold
+
+  /** Gold on the ground, for persisting across a restart (value stays in play). */
+  exportOrbs(): { x: number; y: number; valueCents: string; ticksLeft: number }[] {
+    return [...this.orbs.values()].map((o) => ({
+      x: o.x,
+      y: o.y,
+      valueCents: o.value.toString(),
+      ticksLeft: Math.max(1, o.expiresAt - this.tickNo),
+    }));
+  }
+
+  /** Put persisted gold back. Expiry order is preserved by sorting on time left. */
+  restoreOrbs(list: { x: number; y: number; valueCents: string; ticksLeft: number }[]): bigint {
+    let total = 0n;
+    for (const r of [...list].sort((a, b) => a.ticksLeft - b.ticksLeft)) {
+      const value = cents(BigInt(r.valueCents));
+      if (value <= 0n) continue;
+      const [x, y] = this.clampInside(r.x, r.y);
+      const orb: Orb = { id: this.nextItemId++, x, y, value, expiresAt: this.tickNo + r.ticksLeft };
+      this.orbs.set(orb.id, orb);
+      this.orbGrid.add(orb);
+      total += value;
+    }
+    this.minted += total;
+    return total;
   }
 
   private addPellet(x: number, y: number, mass: number): void {
@@ -681,6 +997,8 @@ export class Arena implements GameHost {
         let flags = 0;
         if (this.isProtected(s)) flags |= SNAKE_FLAG.protected;
         if (s.boosting) flags |= SNAKE_FLAG.boosting;
+        // Only players within interest range receive this, so only nearby players see the ring.
+        if (s.cashout) flags |= SNAKE_FLAG.cashingOut;
         if (!s.player.conn) flags |= SNAKE_FLAG.disconnected;
         snakes.push({
           id,
