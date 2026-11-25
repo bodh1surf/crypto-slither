@@ -41,6 +41,26 @@ To run headless bots against a server that is already running:
 pnpm bots --clients 200 --seconds 120
 ```
 
+## Load test (spec phase 6 gate)
+
+The gate is 1,000 bots for 10 minutes with p99 server tick under 50 ms and no dropped sessions. Run it on Linux, as in production. Windows charges about 6× more per socket write and can't pass it.
+
+First, on an Ubuntu box with Node 22+ and at least 8 cores, install pnpm and the dependencies:
+
+```bash
+corepack enable && pnpm install
+```
+
+Then run the test:
+
+```bash
+pnpm bot-army --bots 1000 --minutes 10 --workers 4
+```
+
+The run starts its own server (play-value arena, uWebSockets.js game socket on port 18091) and four bot worker processes. It prints the server's tick percentiles every 10 seconds and ends with PASS or FAIL.
+
+For profiling, `pnpm exec tsx tools/bench-arena.ts --players 1000 --ticks 1200 --trace 1` measures pure simulation and snapshot cost with no network.
+
 ## Configuration
 
 All configuration is environment variables; see `.env.example`. Features that have not launched are behind `FLAG_*` variables, and all of them default to off.
