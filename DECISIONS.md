@@ -78,3 +78,37 @@ Replays are NDJSON files in `REPLAY_DIR`, one per arena per UTC hour, deleted af
   - (c) refund the stake and settle gold above it with no fee, which is the same as (b)
 - **Recommendation:** (b), as most consistent with the trust positioning.
 - **Current behaviour (play value only):** shutdown records the whole carried value as ended-by-fault in `audit().refunded`.
+
+## 2026-11-25: Phase 3 wall and spawn parameters
+
+- **Wall target:** `1400 + 450·sqrt(alive)`, clamped to the range 1400–12000.
+  - Growth is linear over 2 s and contraction is linear over 4 s (80 ticks).
+  - The rate is fixed when the target changes, so each contraction takes its full 4 s from the event that triggers it.
+- **Charge lane:** 2 s of boosted travel (880px) ahead of each head, 150px either side. A candidate inside a lane keeps 25% of its score.
+- **Heading search:** 24 evenly spaced headings with a random offset. The cast is 1.5–2 s of normal-speed travel.
+  - A heading is rejected if:
+    - the cast endpoint is within 120px of the wall
+    - any body point within the cast distance is within 30° of the heading
+    - a larger snake's head lies within 60° ahead, inside the closing distance, and is moving toward us
+  - Among valid headings, open space ahead wins, with a bias toward the centre that is 4× stronger when the wall radius is below 2240px ("tight").
+- **Last death:** "never reuse the last death position" means no spawn within 300px of the player's own last death head position.
+
+## 2026-11-25: Snapshot cost (early warning for the phase 5 load test)
+
+- **Before tuning:** 200 bots with snapshots of every pellet in an 1800px box every tick gave an 80–115 ms tick. About 80% of the time went on building snapshots.
+- **Changes:**
+  - the interest box is now 1400px
+  - pellets, which never move, are resent only every 3rd tick (about 7 Hz)
+  - orbs, which carry value, and snakes are still sent every tick
+  - the item grid now uses dense arrays with swap-remove
+  - client zoom-out is capped at 0.7 to match the smaller interest box
+- **Results after the changes:**
+  - In-process benchmark (`tools/bench-arena.ts`):
+    - 200 players: p50 12 ms, p99 47 ms
+    - 1,000 players: p50 110 ms, so it fails
+  - Networked, with 200 bots on the same machine: 60–90 ms server tick, so it fails.
+- **Phase 5 work needed to reach 1,000 bots at p99 < 50 ms:**
+  - delta or quantised encoding of remote snake bodies, which is most of the bytes at density
+  - spawn clearance queries through the body grid instead of scanning every body
+  - per-snapshot buffer reuse
+  - running the bots on a separate machine from the server

@@ -37,7 +37,7 @@ export class DesktopInput {
       'wheel',
       (e) => {
         e.preventDefault();
-        this.zoom = Math.min(2, Math.max(0.4, this.zoom * (e.deltaY > 0 ? 0.9 : 1.1)));
+        this.zoom = Math.min(2, Math.max(0.7, this.zoom * (e.deltaY > 0 ? 0.9 : 1.1)));
       },
       { passive: false },
     );

@@ -20,6 +20,7 @@ import {
   PELLET_MASS_MAX,
   PELLET_MASS_MIN,
   PELLET_REFILL_PER_TICK,
+  PELLET_SNAPSHOT_EVERY,
   PICKUP_RADIUS_BONUS,
   PLAY_VALUE_CENTS,
   SNAKE_FLAG,
@@ -648,6 +649,7 @@ export class Arena implements GameHost {
 
   private sendSnapshots(): void {
     const tickCost = Math.round(this.lastTickCost * 10);
+    const sendPellets = this.tickNo % PELLET_SNAPSHOT_EVERY === 0;
     for (const p of this.players) {
       if (!p.conn) continue;
       const own = this.byPlayer.get(p);
@@ -689,12 +691,16 @@ export class Arena implements GameHost {
           points: s.motion.points,
         });
       }
-      const pellets: PelletView[] = [];
-      this.pelletGrid.within(cx, cy, R, (pl) => {
-        if (pellets.length < 3000) pellets.push(pl);
-      });
+      let pellets: PelletView[] | null = null;
+      if (sendPellets) {
+        const list: PelletView[] = [];
+        this.pelletGrid.inBox(cx, cy, R, (pl) => {
+          if (list.length < 4000) list.push(pl);
+        });
+        pellets = list;
+      }
       const orbs: OrbView[] = [];
-      this.orbGrid.within(cx, cy, R, (o) => {
+      this.orbGrid.inBox(cx, cy, R, (o) => {
         if (orbs.length < 3000) orbs.push({ id: o.id, x: o.x, y: o.y, valueCents: o.value });
       });
       p.conn.sendBinary(

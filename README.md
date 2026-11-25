@@ -49,5 +49,5 @@ All configuration is environment variables; see `.env.example`. Features that ha
 
 - **Built:**
   - phases 1 and 2: tick loop, movement, food, collision, growth, gold, disconnect grace, one session per account, graceful shutdown
-- **In progress:** phase 3: wall, spawn and protection.
+  - phase 3: player-count wall, the full spawn algorithm, spawn protection
 - **Not started:** money (accounts, ledger, Solana devnet, cashout, withdrawals) is phases 4 and 5.
