@@ -24,6 +24,7 @@ function resizeTo(pts: number[], n: number): void {
 export class BodyTracker {
   private readonly bodies = new Map<number, MotionState>();
   private readonly names = new Map<number, string>();
+  private readonly skins = new Map<number, number>();
 
   /** Rebuild full views for every snake in a snapshot. Snakes not present are forgotten. */
   apply(wires: readonly SnakeWire[], only?: number): SnakeView[] {
@@ -37,6 +38,7 @@ export class BodyTracker {
         b = { angle: w.angle, mass: w.mass, points: Array.from(w.points) };
         this.bodies.set(w.id, b);
         if (w.name !== null) this.names.set(w.id, w.name);
+        if (w.skin !== null) this.skins.set(w.id, w.skin);
       } else if (b) {
         b.angle = w.angle;
         b.mass = w.mass;
@@ -55,12 +57,14 @@ export class BodyTracker {
         valueCents: w.valueCents,
         points: b.points.slice(),
         name: this.names.get(w.id) ?? '',
+        skin: this.skins.get(w.id) ?? 0,
       });
     }
     for (const id of this.bodies.keys()) {
       if (!seen.has(id)) {
         this.bodies.delete(id);
         this.names.delete(id);
+        this.skins.delete(id);
       }
     }
     return out;
@@ -69,5 +73,6 @@ export class BodyTracker {
   clear(): void {
     this.bodies.clear();
     this.names.clear();
+    this.skins.clear();
   }
 }

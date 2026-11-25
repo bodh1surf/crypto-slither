@@ -259,6 +259,30 @@ describe('protocol', () => {
     expect(tracker.apply(delta?.snakes ?? [])[0]?.name).toBe('Zoë 🐍');
   });
 
+  it('skins travel with keyframes', () => {
+    const view = {
+      id: 5,
+      flags: 0,
+      mass: 100,
+      angle: 0,
+      valueCents: 1n,
+      points: createBody(0, 0, 0, 100),
+      name: 'x',
+      skin: 4,
+    };
+    const header = { tick: 1, ackSeq: 0, selfId: 0, wallRadius: 1, tickCost: 0 };
+    const tracker = new BodyTracker();
+    const key = decodeSnapshot(
+      new Uint8Array(assembleSnapshot(header, [encodeSnakeRecord(view, true)], null, null)),
+    );
+    expect(key?.snakes[0]?.skin).toBe(4);
+    const delta = decodeSnapshot(
+      new Uint8Array(assembleSnapshot(header, [encodeSnakeRecord(view, false)], null, null)),
+    );
+    tracker.apply(key?.snakes ?? []);
+    expect(tracker.apply(delta?.snakes ?? [])[0]?.skin).toBe(4);
+  });
+
   it('the bot decoder finds one snake among keyframes with names', () => {
     const a = {
       id: 1,

@@ -248,3 +248,34 @@ Replays are NDJSON files in `REPLAY_DIR`, one per arena per UTC hour, deleted af
     - Slow clients (over 256 KB queued) skip snapshots and resync from the next keyframe.
     - The Docker base is now Debian slim, because uWS ships glibc binaries.
   - **Result on this Windows machine:** at 600 bots, 31% of server CPU is the native send inside uWS, the per-message loopback TCP write the OS charges (about 20–25 µs here). With 1,000 bots × 20 snapshots/s that alone is about 50% of a core, so the 1,000-bot gate still fails here (p50 about 64 ms). This is a Windows syscall cost rather than a library cost; Linux loopback writes are several times cheaper. Running the gate on Linux, as production will be, is the next step.
+
+## 2026-11-25: Phase 7 (practice arena, minimap, mobile, cosmetics)
+
+- **Phase gate exception (owner's decision):** phase 7 started before the phase 6 load gate passed. The 1,000-bot test will run on the first Linux server.
+- **Practice arena (`FLAG_PRACTICE_ARENA`, default off):**
+  - Each player gets their own arena: one human plus `PRACTICE_BOTS` (default 15) server bots. Sessions are capped at `PRACTICE_MAX_SESSIONS` (default 20), since each one is a full simulation on the main tick loop.
+  - "Same map size as paid": the same wall formula, so 16 snakes give the same radius as a paid arena with 16 players.
+  - "Wall within 10–15% of paid contraction rate": the practice wall contracts 12% slower (it takes 91 ticks to the paid wall's 80).
+  - Everything else follows the spec: no minimap or crown, gross values only, and a countdown that runs but pays nothing. The death screen shows the value greyed and struck through, with a "Play for real: deposit" button.
+  - A session ends immediately on disconnect. There's no 30 s grace, because nothing real is at stake.
+- **Bots:**
+  - A bot is an ordinary player whose connection discards everything, driven by a server-side brain. It obeys identical physics, turn caps and collisions, and steering noise comes from the documented `botNoise` stream.
+  - Bots never cash out: refused in code, and tested.
+  - Bots never appear in paid arenas: the only place they're created is practice sessions.
+  - `PRACTICE_BOT_SKILL` (0–1, default 0.6) sets look-ahead, reaction, aggression and clumsiness. It's the knob for "tune until practice and paid cashout rates are within 10 points". The stats log reports `cashoutRatePct` (paid) and `practiceCashoutRatePct`, so it can be tuned against real data after launch. It can't be tuned before there are real players.
+- **Minimap:**
+  - The server records head positions (int8, relative to the wall radius) every 10 ticks, and broadcasts the frame from 2.5 s ago once a second, encoded once per broadcast.
+  - The crown marks the highest carried value, and no values are sent.
+  - The minimap starts collapsed on touch devices and is absent in practice.
+- **Controls:**
+  - Touch is chosen when `matchMedia('(pointer: coarse)')` matches and the device supports touch. A Controls setting (Auto, Touch or Mouse) in the top bar overrides it and is saved, and changing it reloads the page.
+  - Touch layout: a floating joystick on the left two-thirds, anchored where the thumb lands; Boost bottom-right; Cash out directly above Boost.
+  - Phones in portrait get a "rotate to landscape" overlay.
+  - Audio unlocks on the first gesture, with synthesized cues for cashout, death and the countdown.
+- **Cosmetics:**
+  - Skins are visual only: no effect on size, speed, hitbox or value.
+  - Each skin is bought once with account balance. The money path is one serializable transaction (player → `revenue:cosmetics`), with ownership unique per account and skin. A double click charges once (tested).
+  - A new skin applies from the next connection.
+  - The skin's wire id travels in keyframes.
+  - **Prices are placeholders** ($0.99–$2.99 in `packages/shared/src/cosmetics.ts`). The owner sets the real prices.
+- **Feature flags:** they are re-checked on every (re)connect, so a server restart can't leave a stale flag.

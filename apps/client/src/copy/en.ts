@@ -97,6 +97,9 @@ export const en = {
 
   // ---- Cashout ----
   cashoutButton: 'Cash out (Q) · you receive {net}',
+  cashoutButtonPractice: 'Practice cash out (Q) · would receive {net}',
+  cashedOutPractice:
+    'Practice cash out: you would have received {net}. Nothing is paid in practice.',
   cashoutCounting: 'Cashing out… {secs}s · stay alive (Q to cancel)',
   cashoutCooldown: 'Cash out (wait…)',
   cashoutMin: 'Cash out from $0.50',
@@ -118,6 +121,31 @@ export const en = {
   entryReject_terms_required: 'Please accept the current Terms to play.',
   entryReject_account_unavailable: 'This account cannot play right now.',
   entryReject_unavailable: 'Entry is unavailable right now. Please try again.',
+
+  // ---- Practice ----
+  practiceButton: 'Practice (free, bots)',
+  leavePractice: 'Leave practice',
+  practiceBanner: 'Practice arena: bots only, nothing is paid.',
+  depositCta: 'Play for real: deposit',
+  boost: 'BOOST',
+
+  // ---- Skins ----
+  skins: 'Skins',
+  skinsTitle: 'Skins (visual only)',
+  skinsNote: 'Skins change colours only. They never change size, speed or value.',
+  skinFree: 'Free',
+  skinBuy: 'Buy {price}',
+  skinEquip: 'Equip',
+  skinEquipped: 'Equipped',
+  skinErr_insufficient_balance: 'Your balance is too low for this skin.',
+  skinErr_unknown_skin: 'That skin is not available.',
+  skinErr_not_owned: 'You do not own that skin yet.',
+
+  // ---- Settings ----
+  controls: 'Controls',
+  controlsAuto: 'Auto',
+  controlsTouch: 'Touch',
+  controlsMouse: 'Mouse',
 
   // ---- Withdraw ----
   withdrawTitle: 'Withdraw',

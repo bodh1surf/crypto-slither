@@ -33,7 +33,7 @@ export interface GameSocketDeps {
   wsLimiter: RateLimiter;
   resolveAccount?: (
     cookieHeader: string | undefined,
-  ) => Promise<{ key: string; name: string } | null>;
+  ) => Promise<{ key: string; name: string; skin?: number } | null>;
   isAccepting: () => boolean;
   /** Allowed browser origins; empty = any (development). */
   origins: readonly string[];
@@ -138,6 +138,7 @@ export function openGameConnection(
       if (closed || !sock.isOpen()) return;
       const res = sessions.attach(conn, acc?.name ?? ctl.name, ctl.token, acc?.key);
       player = res.player;
+      player.skin = acc?.skin ?? 0;
       conn.sendJson({
         t: 'welcome',
         v: PROTOCOL_VERSION,

@@ -26,6 +26,7 @@ export const L = {
   unclaimedDeposits: 'equity:unclaimed_deposits:SOL',
   rake: 'revenue:rake:USD',
   expiredGold: 'revenue:expired_gold:USD',
+  cosmetics: 'revenue:cosmetics:USD',
   inPlay: 'liability:in_play:USD',
   /** SOL owed to players whose withdrawal is queued or in flight. */
   withdrawalsPending: 'liability:withdrawals_pending:SOL',
@@ -42,6 +43,7 @@ const SYSTEM_ACCOUNTS: [string, LedgerKind, Currency][] = [
   [L.unclaimedDeposits, 'equity', 'SOL'],
   [L.rake, 'revenue', 'USD'],
   [L.expiredGold, 'revenue', 'USD'],
+  [L.cosmetics, 'revenue', 'USD'],
   [L.inPlay, 'liability', 'USD'],
   [L.withdrawalsPending, 'liability', 'SOL'],
 ];

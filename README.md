@@ -72,7 +72,9 @@ All configuration is environment variables; see `.env.example`. Features that ha
   - phase 3: player-count wall, the full spawn algorithm, spawn protection
   - phase 4: accounts (18+ and versioned Terms acceptance), double-entry ledger, per-account devnet deposit addresses, webhook deposits credited at finalized, sweeps, hot/cold cap, reserves, alerts
   - phase 5: paid $1 arena, the 3 s cashout countdown with cancel and cooldown, 10% rake with caps, partial cashout (flag off), fee-free refunds on server faults (graceful or crash), withdrawals through the outbox, public payout feed
-- **Next (spec phases 6–8):** 1,000-bot load test, practice arena, cosmetics, minimap, mobile controls, mainnet.
+  - phase 6 (gate pending a Linux run): protocol v2 delta snapshots, uWebSockets.js game socket, `pnpm bot-army`
+  - phase 7: practice arena with bots (flag off by default), minimap with crown, touch controls, cosmetics shop
+- **Next (spec phase 8):** mainnet, $1 tier only.
 
 ## Money side (local)
 

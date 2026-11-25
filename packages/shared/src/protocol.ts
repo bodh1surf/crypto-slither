@@ -8,6 +8,7 @@ import { PROTOCOL_VERSION } from './constants.js';
 export const BIN = {
   input: 1,
   snapshot: 2,
+  minimap: 3,
 } as const;
 
 // ---------------------------------------------------------------- Input (C2S)
@@ -73,6 +74,8 @@ export interface SnakeView {
   points: ArrayLike<number>;
   /** Display name (sent with keyframes, so only for snakes in view). */
   name?: string;
+  /** Cosmetic skin wire id (keyframes only). */
+  skin?: number;
 }
 
 /** A snake as it arrives on the wire. */
@@ -90,6 +93,8 @@ export interface SnakeWire {
   points: Float32Array | null;
   /** Display name on keyframes; null on head-only updates. */
   name: string | null;
+  /** Skin wire id on keyframes; null on head-only updates. */
+  skin: number | null;
 }
 
 const utf8 = new TextEncoder();
@@ -148,7 +153,8 @@ export function encodeSnakeRecord(sn: SnakeView, keyframe: boolean): Uint8Array 
   const n = sn.points.length >> 1;
   if (n > 0xffff) throw new RangeError('body too long for wire');
   const nb = keyframe ? nameBytes(sn.name) : null;
-  const size = SNAKE_FIXED + (keyframe ? Math.max(0, n - 1) * 4 + 1 + (nb?.byteLength ?? 0) : 0);
+  const size =
+    SNAKE_FIXED + (keyframe ? Math.max(0, n - 1) * 4 + 1 + (nb?.byteLength ?? 0) + 1 : 0);
   const out = new Uint8Array(size);
   const dv = new DataView(out.buffer);
   dv.setUint16(0, sn.id, true);
@@ -168,6 +174,7 @@ export function encodeSnakeRecord(sn: SnakeView, keyframe: boolean): Uint8Array 
     }
     dv.setUint8(o, nb?.byteLength ?? 0);
     if (nb) out.set(nb, o + 1);
+    dv.setUint8(o + 1 + (nb?.byteLength ?? 0), (sn.skin ?? 0) & 0xff);
   }
   return out;
 }
@@ -309,6 +316,7 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot | null {
     o += SNAKE_FIXED;
     let points: Float32Array | null = null;
     let name: string | null = null;
+    let skin: number | null = null;
     if ((rawFlags & SNAKE_FLAG.keyframe) !== 0) {
       points = new Float32Array(n * 2);
       points[0] = headX;
@@ -320,7 +328,8 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot | null {
       }
       const nl = dv.getUint8(o);
       name = utf8d.decode(bytes.subarray(o + 1, o + 1 + nl));
-      o += 1 + nl;
+      skin = dv.getUint8(o + 1 + nl);
+      o += 1 + nl + 1;
     }
     snakes.push({
       id,
@@ -333,6 +342,7 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot | null {
       segments: n,
       points,
       name,
+      skin,
     });
   }
   const pellets: PelletView[] | null = np === UNCHANGED ? null : [];
@@ -382,7 +392,7 @@ export function decodeHeaderAndSnake(
     const n = dv.getUint16(o + 23, true);
     const key = (rawFlags & SNAKE_FLAG.keyframe) !== 0;
     const bodyLen = SNAKE_FIXED + (key ? Math.max(0, n - 1) * 4 : 0);
-    const len = key ? bodyLen + 1 + dv.getUint8(o + bodyLen) : bodyLen;
+    const len = key ? bodyLen + 1 + dv.getUint8(o + bodyLen) + 1 : bodyLen;
     if (sid === id) {
       const one = decodeSnapshot(
         new Uint8Array(
@@ -405,6 +415,50 @@ export function decodeHeaderAndSnake(
   return { header, snake: null };
 }
 
+// -------------------------------------------------------------- Minimap (S2C)
+// Delayed overview: wall radius and every head, quantised to int8 relative to
+// the radius. The crown marks the highest carried value; no values are sent.
+
+export interface MinimapFrame {
+  wallRadius: number;
+  /** Flat x,y pairs in [-1, 1] of the wall radius. */
+  dots: Float32Array;
+  /** Index into dots (pair index) of the crowned snake, or -1. */
+  crown: number;
+}
+
+export function encodeMinimap(
+  wallRadius: number,
+  heads: ArrayLike<number>,
+  crown: number,
+): Uint8Array {
+  const n = Math.min(0xfffe, heads.length >> 1);
+  const out = new Uint8Array(1 + 4 + 2 + 2 + n * 2);
+  const dv = new DataView(out.buffer);
+  dv.setUint8(0, BIN.minimap);
+  dv.setFloat32(1, wallRadius, true);
+  dv.setUint16(5, n, true);
+  dv.setUint16(7, crown >= 0 && crown < n ? crown : 0xffff, true);
+  const q = (v: number): number =>
+    Math.max(-127, Math.min(127, Math.round((v / wallRadius) * 127)));
+  for (let i = 0; i < n; i++) {
+    dv.setInt8(9 + i * 2, q(heads[i * 2] as number));
+    dv.setInt8(10 + i * 2, q(heads[i * 2 + 1] as number));
+  }
+  return out;
+}
+
+export function decodeMinimap(bytes: Uint8Array): MinimapFrame | null {
+  if (bytes.byteLength < 9 || bytes[0] !== BIN.minimap) return null;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const n = dv.getUint16(5, true);
+  if (bytes.byteLength < 9 + n * 2) return null;
+  const c = dv.getUint16(7, true);
+  const dots = new Float32Array(n * 2);
+  for (let i = 0; i < n * 2; i++) dots[i] = dv.getInt8(9 + i) / 127;
+  return { wallRadius: dv.getFloat32(1, true), dots, crown: c === 0xffff ? -1 : c };
+}
+
 // ----------------------------------------------------------- Control (JSON)
 
 export type ClientControl =
@@ -414,7 +468,10 @@ export type ClientControl =
   | { t: 'telemetry'; divergencePx: number }
   /** Start a cashout. amountCents (decimal string) = partial cashout; omitted = everything. */
   | { t: 'cashout'; amountCents?: string }
-  | { t: 'cashoutCancel' };
+  | { t: 'cashoutCancel' }
+  /** Enter / leave the bots-only practice arena. */
+  | { t: 'practice' }
+  | { t: 'leavePractice' };
 
 export type CashoutRejectReason =
   | 'not_alive'
@@ -430,6 +487,7 @@ export type EntryRejectReason =
   | 'insufficient_balance'
   | 'terms_required'
   | 'account_unavailable'
+  | 'practice_unavailable'
   | 'unavailable';
 
 export interface RosterEntry {
@@ -466,7 +524,14 @@ export type ServerControl =
     }
   | { t: 'entryRejected'; reason: EntryRejectReason }
   | { t: 'refunded'; cents: string; reason: 'server_fault' }
-  | { t: 'arena'; tier: string; paid: boolean; stakeCents: string; partialCashout: boolean };
+  | {
+      t: 'arena';
+      tier: string;
+      paid: boolean;
+      practice: boolean;
+      stakeCents: string;
+      partialCashout: boolean;
+    };
 
 export const NAME_MAX = 16;
 
@@ -514,6 +579,10 @@ export function parseClientControl(text: string): ClientControl | null {
     }
     case 'cashoutCancel':
       return { t: 'cashoutCancel' };
+    case 'practice':
+      return { t: 'practice' };
+    case 'leavePractice':
+      return { t: 'leavePractice' };
     default:
       return null;
   }

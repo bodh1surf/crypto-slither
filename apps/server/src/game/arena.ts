@@ -42,6 +42,8 @@ import {
   encodeSnakeRecord,
   KEYFRAME_EVERY_TICKS,
   ORB_SNAPSHOT_EVERY,
+  MINIMAP_DELAY_TICKS,
+  encodeMinimap,
   maxMassForValue,
   splitExact,
   stepSnake,
@@ -128,9 +130,14 @@ export interface ArenaOptions {
   treasury?: Treasury;
   /** FLAG_PARTIAL_CASHOUT. */
   partialCashout?: boolean;
+  /** Practice arena: bots only, nothing is paid, cashout countdown pays nothing, no minimap. */
+  practice?: boolean;
   /** Statistical flags for human review (collusion etc.). */
   onSuspicious?: (kind: SuspicionKind, details: Record<string, unknown>) => void;
 }
+
+/** Practice wall contracts 12% slower than paid (spec: within 10–15% of the paid rate). */
+const PRACTICE_WALL_RATE = 0.88;
 
 /** Same pair of accounts killing each other this many times in a UTC day raises a flag. */
 const PAIR_KILL_FLAG = 10;
@@ -155,7 +162,7 @@ const HEAD_HIT_FRACTION = 0.4;
 
 export class Arena implements GameHost {
   tickNo = 0;
-  readonly wall = new Wall();
+  readonly wall: Wall;
   readonly snakes = new Map<number, Snake>();
   private readonly byPlayer = new Map<Player, Snake>();
   private readonly players = new Set<Player>();
@@ -198,6 +205,7 @@ export class Arena implements GameHost {
   private readonly pairKills = new Map<string, number>();
   private pairDay = '';
   readonly tier: Tier;
+  readonly practice: boolean;
   readonly paid: boolean;
   private readonly treasury: Treasury;
 
@@ -210,6 +218,8 @@ export class Arena implements GameHost {
 
   constructor(private readonly opts: ArenaOptions) {
     this.log = opts.log.child({ arena: opts.id });
+    this.practice = opts.practice === true;
+    this.wall = new Wall(0, this.practice ? PRACTICE_WALL_RATE : 1);
     this.tier = opts.tier ?? TIERS.usd1;
     this.paid = opts.paid ?? false;
     this.treasury = opts.treasury ?? playTreasury;
@@ -235,6 +245,7 @@ export class Arena implements GameHost {
       t: 'arena',
       tier: this.tier.id,
       paid: this.paid,
+      practice: this.practice,
       stakeCents: this.tier.stake.toString(),
       partialCashout: this.opts.partialCashout === true,
     });
@@ -341,6 +352,7 @@ export class Arena implements GameHost {
     const sn = this.byPlayer.get(p);
     const reject = (reason: CashoutRejectReason): void => p.send({ t: 'cashoutRejected', reason });
     if (!sn) return reject('not_alive');
+    if (p.isBot) return reject('unpaid_arena'); // bots never cash out
     if (sn.cashout) return reject('already');
     if (this.tickNo < sn.cashoutCooldownUntil) return reject('cooldown');
     let requested: UsdCents | null = null;
@@ -424,6 +436,7 @@ export class Arena implements GameHost {
         remainingCents: res.remaining.toString(),
       });
       if (res.remaining === 0n) {
+        if (!sn.player.isBot) this.humanCashouts++;
         // Leaves the arena: no death, no spill.
         this.removeSnake(sn);
         this.wall.onPlayerRemoved(this.snakes.size);
@@ -462,6 +475,9 @@ export class Arena implements GameHost {
       tickMs: this.lastTickCost,
       /** Average snakes per snapshot last tick (interest management health). */
       avgVisible: this.lastAvgVisible,
+      cashoutRatePct: this.humanEntries
+        ? Math.round((1000 * this.humanCashouts) / this.humanEntries) / 10
+        : 0,
     };
   }
 
@@ -478,6 +494,113 @@ export class Arena implements GameHost {
       refunded: this.refunded,
       cashedOut: this.cashedOut,
     };
+  }
+
+  // ------------------------------------------------------- bot queries
+  // Read-only views for server-side practice bots.
+
+  /** Nearest gold orb (preferred) or pellet within r of (x, y). */
+  foodNear(x: number, y: number, r: number): { x: number; y: number; gold: boolean } | null {
+    let best: { x: number; y: number; gold: boolean } | null = null;
+    let bd = Infinity;
+    this.orbGrid.within(x, y, r, (o) => {
+      const d = Math.hypot(o.x - x, o.y - y) * 0.5; // gold counts as twice as close
+      if (d < bd) {
+        bd = d;
+        best = { x: o.x, y: o.y, gold: true };
+      }
+    });
+    this.pelletGrid.within(x, y, Math.min(r, 400), (p) => {
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d < bd) {
+        bd = d;
+        best = { x: p.x, y: p.y, gold: false };
+      }
+    });
+    return best;
+  }
+
+  /** Closest other-snake body point in front of `sn` within `dist`, with which side it is on. */
+  dangerAhead(sn: Snake, dist: number): { d: number; side: number } | null {
+    const hx = sn.motion.points[0] as number;
+    const hy = sn.motion.points[1] as number;
+    const ca = Math.cos(sn.motion.angle);
+    const sa = Math.sin(sn.motion.angle);
+    let best: { d: number; side: number } | null = null;
+    this.bodyGrid.query(hx + ca * dist * 0.5, hy + sa * dist * 0.5, dist, (owner, index) => {
+      if (owner === sn.id) return;
+      const o = this.snakes.get(owner);
+      if (!o) return;
+      const dx = (o.motion.points[index * 2] as number) - hx;
+      const dy = (o.motion.points[index * 2 + 1] as number) - hy;
+      const along = dx * ca + dy * sa;
+      if (along <= 0 || along > dist) return;
+      const across = -dx * sa + dy * ca;
+      if (Math.abs(across) > 60 + bodyRadiusForMass(o.motion.mass)) return;
+      if (!best || along < best.d) best = { d: along, side: Math.sign(across) || 1 };
+    });
+    return best;
+  }
+
+  snakeOf(p: Player): Snake | undefined {
+    return this.byPlayer.get(p);
+  }
+
+  playerCount(): number {
+    return this.players.size;
+  }
+
+  // ------------------------------------------------------------- minimap
+
+  private readonly minimapFrames: { tick: number; bytes: Uint8Array }[] = [];
+
+  /** Record a frame every 10 ticks; broadcast the one MINIMAP_DELAY_TICKS old once a second. */
+  private minimap(): void {
+    if (this.tickNo % 10 === 0) {
+      const heads: number[] = [];
+      let crown = -1;
+      let best = 0n;
+      let i = 0;
+      for (const s of this.snakes.values()) {
+        heads.push(s.motion.points[0] as number, s.motion.points[1] as number);
+        if (s.value > best) {
+          best = s.value;
+          crown = i;
+        }
+        i++;
+      }
+      this.minimapFrames.push({
+        tick: this.tickNo,
+        bytes: encodeMinimap(this.wall.radius, heads, crown),
+      });
+      while (
+        this.minimapFrames.length > 0 &&
+        (this.minimapFrames[0] as { tick: number }).tick < this.tickNo - MINIMAP_DELAY_TICKS - 20
+      ) {
+        this.minimapFrames.shift();
+      }
+    }
+    if (this.tickNo % 20 !== 0) return;
+    const frame = this.minimapFrames.find((f) => f.tick >= this.tickNo - MINIMAP_DELAY_TICKS);
+    if (!frame || frame.tick > this.tickNo - MINIMAP_DELAY_TICKS + 10) return; // not delayed enough yet
+    for (const p of this.players) p.conn?.sendBinary(frame.bytes);
+  }
+
+  /** End a practice arena silently (play value only; nothing to refund). */
+  dispose(): void {
+    this.frozen = true;
+    this.snakes.clear();
+    this.byPlayer.clear();
+    this.players.clear();
+  }
+
+  /** Stop sending this player snapshots (they moved to a practice arena). Only when not alive here. */
+  detachPlayer(p: Player): boolean {
+    if (this.byPlayer.has(p) || this.pendingEntries.has(p)) return false;
+    this.players.delete(p);
+    this.known.delete(p);
+    this.slots.delete(p);
+    return true;
   }
 
   pendingEntryCount(): number {
@@ -584,6 +707,7 @@ export class Arena implements GameHost {
       cashoutCooldownUntil: 0,
     };
     this.minted += stake;
+    if (!p.isBot) this.humanEntries++;
     this.snakes.set(id, sn);
     this.spawnedSinceGrid.push(sn);
     this.byPlayer.set(p, sn);
@@ -642,6 +766,7 @@ export class Arena implements GameHost {
     if (this.tickInputs.length > 0)
       this.replay.write({ k: 'in', tick: this.tickNo, i: this.tickInputs });
     this.sendSnapshots();
+    if (!this.practice) this.minimap();
     this.lastTickCost = performance.now() - t0;
   }
 
@@ -1031,6 +1156,9 @@ export class Arena implements GameHost {
   private readonly slots = new Map<Player, number>();
   private nextSlot = 0;
   private lastAvgVisible = 0;
+  /** Human entries and completed full cashouts (cashout-rate comparison, practice vs paid). */
+  private humanEntries = 0;
+  private humanCashouts = 0;
 
   private flagsOf(s: Snake): number {
     let flags = 0;
@@ -1061,6 +1189,7 @@ export class Arena implements GameHost {
           valueCents: sn.value,
           points: sn.motion.points,
           name: sn.player.name,
+          skin: sn.player.skin,
         },
         key,
       );

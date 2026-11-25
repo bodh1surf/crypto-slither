@@ -24,7 +24,7 @@ export interface AppDeps {
   /** Resolve a signed-in account from the upgrade request's Cookie header. */
   resolveAccount?: (
     cookieHeader: string | undefined,
-  ) => Promise<{ key: string; name: string } | null>;
+  ) => Promise<{ key: string; name: string; skin?: number } | null>;
   /** Register additional routes (accounts, wallet, trust surface) before listening. */
   registerRoutes?: (f: FastifyInstance) => Promise<void>;
 }

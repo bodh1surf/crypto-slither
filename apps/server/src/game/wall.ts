@@ -29,7 +29,14 @@ export class Wall {
   /** Signed radius change per tick toward the target. */
   private rate = 0;
 
-  constructor(alive = 0) {
+  /**
+   * @param contractRate  Contraction speed relative to the paid arena (1 = paid).
+   *   The practice arena uses 0.88, i.e. 12% slower (spec: within 10–15%).
+   */
+  constructor(
+    alive = 0,
+    private readonly contractRate = 1,
+  ) {
     this.radius = wallTargetFor(alive);
     this.targetRadius = this.radius;
   }
@@ -69,6 +76,7 @@ export class Wall {
     if (t === this.targetRadius) return;
     this.targetRadius = t;
     const d = t - this.radius;
-    this.rate = d === 0 ? 0 : d / (d < 0 ? WALL_CONTRACT_TICKS : WALL_GROW_TICKS);
+    const contractTicks = Math.round(WALL_CONTRACT_TICKS / this.contractRate);
+    this.rate = d === 0 ? 0 : d / (d < 0 ? contractTicks : WALL_GROW_TICKS);
   }
 }

@@ -9,6 +9,8 @@ import type { FastifyInstance } from 'fastify';
 import { LogAlertSink } from './alerts.js';
 import { registerApi, SESSION_COOKIE } from './api.js';
 import { resolveSession } from './auth/accounts.js';
+import { equippedSkin } from './auth/cosmetics.js';
+import { skinById } from '@arena/shared';
 import { loadTerms, publishTerms } from './auth/terms.js';
 import type { Config } from './config.js';
 import { createDb, migrate, type Db } from './db/db.js';
@@ -31,7 +33,9 @@ import { join } from 'node:path';
 export interface Bank {
   db: Db;
   registerRoutes(f: FastifyInstance): Promise<void>;
-  resolveAccount(cookieHeader: string | undefined): Promise<{ key: string; name: string } | null>;
+  resolveAccount(
+    cookieHeader: string | undefined,
+  ): Promise<{ key: string; name: string; skin: number } | null>;
   wsLimiter: RateLimiter;
   /** Ledger link for the paid $1 arena (journal replayed at boot). */
   treasury: Treasury;
@@ -218,10 +222,13 @@ export async function startBank(
           withdraw: limiter('withdraw', config.RL_WITHDRAW_PER_MIN),
         },
         withdrawals,
+        log,
       }),
     resolveAccount: async (cookieHeader) => {
       const acc = await resolveSession(db, parseCookie(cookieHeader, SESSION_COOKIE));
-      return acc ? { key: `acct:${acc.accountId.toString()}`, name: acc.displayName } : null;
+      if (!acc) return null;
+      const skin = skinById(await equippedSkin(db, acc.accountId))?.wireId ?? 0;
+      return { key: `acct:${acc.accountId.toString()}`, name: acc.displayName, skin };
     },
     treasury,
     alerts,

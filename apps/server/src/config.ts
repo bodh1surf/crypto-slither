@@ -105,6 +105,10 @@ const schema = z.object({
   FLAG_RESPONSIBLE_LIMITS: bool.default(false),
   FLAG_BATTLE_ROYALE: bool.default(false),
   FLAG_PARTIAL_CASHOUT: bool.default(false),
+  PRACTICE_MAX_SESSIONS: z.coerce.number().int().min(0).default(20),
+  PRACTICE_BOTS: z.coerce.number().int().min(1).max(60).default(15),
+  /** 0..1. Tune until practice and paid cashout rates are within 10 percentage points. */
+  PRACTICE_BOT_SKILL: z.coerce.number().min(0).max(1).default(0.6),
 });
 
 export type Config = z.infer<typeof schema>;

@@ -6,6 +6,7 @@ import qrcode from 'qrcode-generator';
 import { cents, formatSol, formatUsd, lamports } from '@arena/shared';
 import { t } from './copy/index.js';
 import type { CopyKey } from './copy/en.js';
+import { savedControlMode } from './touch.js';
 
 interface Me {
   accountId: string;
@@ -97,7 +98,23 @@ export class AccountUi {
       textContent: t('faq'),
       onclick: () => this.showFaq(),
     });
-    this.bar.append(how, faq);
+    const mode = savedControlMode();
+    const controls = el('select', { className: 'controls', title: t('controls') });
+    const modes = [
+      ['auto', t('controlsAuto')],
+      ['touch', t('controlsTouch')],
+      ['mouse', t('controlsMouse')],
+    ] as const;
+    for (const [v, label] of modes) {
+      controls.append(
+        el('option', { value: v, textContent: `${t('controls')}: ${label}`, selected: v === mode }),
+      );
+    }
+    controls.onchange = () => {
+      localStorage.setItem('controls', controls.value);
+      location.reload(); // controls are chosen at start-up
+    };
+    this.bar.append(how, faq, controls);
     if (!this.moneyEnabled) return;
     if (!this.me) {
       this.bar.append(
@@ -119,6 +136,11 @@ export class AccountUi {
       el('span', {
         className: 'bal',
         textContent: t('balance', { value: formatUsd(cents(BigInt(this.me.balanceCents))) }),
+      }),
+      el('button', {
+        className: 'link',
+        textContent: t('skins'),
+        onclick: () => void this.showSkins(),
       }),
       el('button', {
         className: 'primary small',
@@ -271,6 +293,12 @@ export class AccountUi {
       );
     }
     this.open(...nodes);
+  }
+
+  /** Deposit call to action (e.g. from the practice death screen). */
+  openDeposit(): void {
+    if (this.me) void this.showWallet();
+    else void this.showAuth('signup');
   }
 
   // -------------------------------------------------------------- wallet
@@ -449,6 +477,62 @@ export class AccountUi {
       );
     }
     this.open(el('h2', { textContent: t('payouts') }), list);
+  }
+
+  // --------------------------------------------------------------- skins
+  private async showSkins(): Promise<void> {
+    const r = await api<{
+      skins: { id: string; name: string; priceCents: string; owned: boolean }[];
+      equipped: string;
+    }>('/api/cosmetics');
+    if (!r.ok) return;
+    const msg = el('p', { className: 'error' });
+    const list = el('div', { className: 'stack' });
+    for (const s of r.data.skins) {
+      const price = BigInt(s.priceCents);
+      const equipped = s.id === r.data.equipped;
+      const label = equipped
+        ? t('skinEquipped')
+        : s.owned
+          ? t('skinEquip')
+          : t('skinBuy', { price: formatUsd(cents(price)) });
+      const btn = el('button', {
+        className: s.owned ? 'secondary' : 'primary',
+        textContent: label,
+        disabled: equipped,
+        onclick: async () => {
+          const path = s.owned ? '/api/cosmetics/equip' : '/api/cosmetics/buy';
+          const res = await api<{ error?: string }>(path, {
+            method: 'POST',
+            body: { skinId: s.id },
+          });
+          if (!res.ok) {
+            msg.textContent = t(`skinErr_${res.data.error ?? 'unknown_skin'}` as CopyKey);
+            return;
+          }
+          if (!s.owned)
+            await api('/api/cosmetics/equip', { method: 'POST', body: { skinId: s.id } });
+          await this.refresh();
+          this.onIdentityChange(); // reconnect so the new skin is used from the next spawn
+          void this.showSkins();
+        },
+      });
+      const priceText = price === 0n ? t('skinFree') : formatUsd(cents(price));
+      list.append(
+        el(
+          'div',
+          { className: 'row' },
+          el('span', { textContent: `${s.name} · ${priceText}` }),
+          btn,
+        ),
+      );
+    }
+    this.open(
+      el('h2', { textContent: t('skinsTitle') }),
+      el('p', { className: 'muted', textContent: t('skinsNote') }),
+      list,
+      msg,
+    );
   }
 
   // ------------------------------------------------------ how-to / FAQ

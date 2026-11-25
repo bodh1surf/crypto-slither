@@ -25,6 +25,9 @@ import type { RateLimiter } from './net/rateLimit.js';
 import type { Custody } from './solana/custody.js';
 import { extractSignatures, type DepositService } from './solana/deposits.js';
 import type { WithdrawalService } from './solana/withdrawals.js';
+import { buySkin, equipSkin, equippedSkin, ownedSkins } from './auth/cosmetics.js';
+import type { Logger } from './logger.js';
+import { DEFAULT_SKIN, SKINS } from '@arena/shared';
 
 export const SESSION_COOKIE = 'sid';
 
@@ -35,6 +38,7 @@ export interface ApiDeps {
   deposits: DepositService;
   custody: Custody;
   withdrawals: WithdrawalService;
+  log: Logger;
   limiters: { auth: RateLimiter; depositAddr: RateLimiter; withdraw: RateLimiter };
 }
 
@@ -255,6 +259,41 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
     const acc = requireAccount(req, reply);
     if (!acc) return reply;
     return d.withdrawals.history(acc.accountId);
+  });
+
+  // ---------------------------------------------------------- cosmetics
+  app.get('/api/cosmetics', async (req) => {
+    const owned = req.account ? await ownedSkins(db, req.account.accountId) : [];
+    const equipped = req.account ? await equippedSkin(db, req.account.accountId) : DEFAULT_SKIN;
+    return {
+      skins: SKINS.map((s) => ({
+        id: s.id,
+        wireId: s.wireId,
+        name: s.name,
+        priceCents: s.priceCents.toString(),
+        owned: owned.includes(s.id),
+      })),
+      equipped,
+    };
+  });
+
+  app.post('/api/cosmetics/buy', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const res = await buySkin(db, acc.accountId, str(body['skinId'], 40), d.log);
+    if (!res.ok) return reply.code(400).send({ error: res.error });
+    return res;
+  });
+
+  app.post('/api/cosmetics/equip', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (!(await equipSkin(db, acc.accountId, str(body['skinId'], 40)))) {
+      return reply.code(400).send({ error: 'not_owned' });
+    }
+    return { ok: true };
   });
 
   // Public: live payout feed with transaction hashes.

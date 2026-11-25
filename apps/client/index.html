@@ -243,6 +243,104 @@
         width: 100%;
         box-sizing: border-box;
       }
+      button.secondary {
+        background: #263048;
+        color: #e8ecf3;
+        font-size: 15px;
+      }
+      .practice-value {
+        color: #4b5568 !important;
+        text-decoration: line-through;
+      }
+      #practiceBanner {
+        position: fixed;
+        top: 48px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(38, 48, 72, 0.9);
+        padding: 6px 12px;
+        border-radius: 8px;
+        font-size: 13px;
+      }
+      .minimap {
+        position: fixed;
+        top: 10px;
+        left: 10px;
+        width: 150px;
+        height: 150px;
+        z-index: 4;
+        pointer-events: none;
+      }
+      .minimap-toggle {
+        position: fixed;
+        top: 10px;
+        left: 166px;
+        z-index: 4;
+        margin: 0;
+        padding: 4px 8px;
+        font-size: 14px;
+        background: #263048;
+        color: #fff;
+      }
+      .joy-base {
+        position: fixed;
+        width: 120px;
+        height: 120px;
+        margin: -60px 0 0 -60px;
+        border-radius: 50%;
+        border: 2px solid rgba(255, 255, 255, 0.35);
+        background: rgba(255, 255, 255, 0.06);
+        z-index: 5;
+        pointer-events: none;
+      }
+      .joy-knob {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 56px;
+        height: 56px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.4);
+      }
+      .boost-btn {
+        position: fixed;
+        right: 18px;
+        bottom: 24px;
+        width: 96px;
+        height: 96px;
+        border-radius: 50%;
+        font-size: 18px;
+        z-index: 6;
+        margin: 0;
+        background: rgba(124, 245, 155, 0.85);
+      }
+      /* On touch, the cashout button sits above boost: reachable without lifting the steering thumb. */
+      body.touch button.cashout {
+        right: 14px;
+        bottom: 132px;
+        font-size: 18px;
+        padding: 16px 18px;
+      }
+      body.touch .account-bar {
+        font-size: 16px;
+      }
+      #landscape {
+        display: none;
+      }
+      @media (orientation: portrait) and (pointer: coarse) {
+        #landscape {
+          display: flex;
+          position: fixed;
+          inset: 0;
+          z-index: 50;
+          align-items: center;
+          justify-content: center;
+          background: #0b0f17;
+          font-size: 20px;
+          text-align: center;
+          padding: 24px;
+        }
+      }
       footer {
         position: fixed;
         right: 8px;
@@ -258,15 +356,19 @@
       <h1>Snake Arena</h1>
       <p id="tagline"></p>
       <input id="name" maxlength="16" autocomplete="off" /><br />
-      <button id="play"></button>
+      <button id="play"></button><br />
+      <button id="practice" class="secondary" hidden></button>
       <p id="controls" style="font-size: 13px"></p>
     </div>
     <div id="death" class="panel" hidden>
       <h1 id="deathMsg"></h1>
       <p id="deathValue"></p>
-      <button id="again"></button>
+      <button id="again"></button><br />
+      <button id="depositCta" class="secondary" hidden></button>
     </div>
     <div id="notice" hidden></div>
+    <div id="practiceBanner" hidden></div>
+    <div id="landscape"></div>
     <div id="debug"></div>
     <footer>Practice build: play value only, no real money.</footer>
     <script type="module" src="/src/main.ts"></script>

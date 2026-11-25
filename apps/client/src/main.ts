@@ -11,6 +11,9 @@ import {
   type Snapshot,
 } from '@arena/shared';
 import { AccountUi } from './account.js';
+import { sfx, unlockAudioOnFirstGesture } from './audio.js';
+import { Minimap } from './minimap.js';
+import { TouchInput, useTouch } from './touch.js';
 import { CashoutUi } from './cashout.js';
 import { t } from './copy/index.js';
 import { DesktopInput } from './input.js';
@@ -35,6 +38,9 @@ const playBtn = $<HTMLButtonElement>('play');
 const againBtn = $<HTMLButtonElement>('again');
 
 document.title = t('title');
+$('practiceBanner').textContent = t('practiceBanner');
+$('landscape').textContent = t('landscape');
+$('depositCta').textContent = t('depositCta');
 $('tagline').textContent = t('tagline');
 $('controls').textContent = t('controlsDesktop');
 nameInput.placeholder = t('namePlaceholder');
@@ -50,7 +56,25 @@ const serverUrl =
   `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 
 const renderer = new Renderer(canvas);
-const input = new DesktopInput(canvas);
+const desktop = new DesktopInput(canvas);
+const touchMode = useTouch();
+const touch = touchMode ? new TouchInput(canvas, t('boost')) : null;
+/** Steering source: the floating joystick on touch devices, the cursor otherwise. */
+const input = {
+  get angle(): number {
+    return touch ? touch.angle : desktop.angle;
+  },
+  get boost(): boolean {
+    return touch ? touch.boost : desktop.boost;
+  },
+  get zoom(): number {
+    return touch ? touch.zoom : desktop.zoom;
+  },
+};
+document.body.classList.toggle('touch', touchMode);
+const minimap = new Minimap(touchMode);
+unlockAudioOnFirstGesture();
+let inPractice = false;
 const predictor = new Predictor();
 const interp = new Interpolator();
 const names = new Map<number, string>();
@@ -83,6 +107,7 @@ const net = new Net(
     },
     onControl: (m: ServerControl) => handleControl(m),
     onSnapshot: (s, at) => handleSnapshot(s, at),
+    onMinimap: (f) => minimap.update(f),
   },
   lagMs,
 );
@@ -100,6 +125,7 @@ function handleControl(m: ServerControl): void {
   cashoutUi.handle(m);
   switch (m.t) {
     case 'welcome':
+      refreshFlags();
       if (m.token) sessionStorage.setItem('token', m.token);
       else sessionStorage.removeItem('token');
       break;
@@ -109,7 +135,14 @@ function handleControl(m: ServerControl): void {
       menu.hidden = true;
       death.hidden = true;
       break;
+    case 'arena':
+      inPractice = m.practice;
+      minimap.setEnabled(!m.practice); // no minimap in practice
+      $('practiceBanner').hidden = !m.practice;
+      practiceBtn.textContent = m.practice ? t('leavePractice') : t('practiceButton');
+      break;
     case 'died': {
+      sfx.death();
       selfId = 0;
       predictor.reset();
       const killer = m.killer ?? '';
@@ -125,16 +158,29 @@ function handleControl(m: ServerControl): void {
                 : t('diedBodyUnknown');
       $('deathMsg').textContent = msg;
       $('deathValue').textContent = t('carried', { value: formatUsd(cents(BigInt(m.valueCents))) });
+      // Practice: the value is shown greyed (it was never real) with a call to play for real.
+      $('deathValue').classList.toggle('practice-value', inPractice);
+      $('depositCta').hidden = !inPractice;
       death.hidden = false;
       break;
     }
     case 'cashedOut':
     case 'refunded': {
+      if (m.t === 'cashedOut') sfx.cashout();
       // A full cashout or a refund ends our snake without a death.
       if (m.t === 'cashedOut' && m.remainingCents !== '0') break;
       selfId = 0;
       predictor.reset();
-      if (m.t === 'cashedOut') {
+      if (m.t === 'cashedOut' && inPractice) {
+        $('deathMsg').textContent = t('cashedOutTitle');
+        $('deathValue').textContent = t('cashedOutPractice', {
+          net: formatUsd(cents(BigInt(m.netCents))),
+        });
+        $('deathValue').classList.add('practice-value');
+        $('depositCta').hidden = false;
+      } else if (m.t === 'cashedOut') {
+        $('deathValue').classList.remove('practice-value');
+        $('depositCta').hidden = true;
         $('deathMsg').textContent = t('cashedOutTitle');
         $('deathValue').textContent = t('cashedOutMsg', {
           gross: formatUsd(cents(BigInt(m.grossCents))),
@@ -267,6 +313,31 @@ function play(): void {
   net.control({ t: 'respawn' });
 }
 playBtn.addEventListener('click', play);
+
+// Practice arena (bots only, nothing paid), shown only when the server enables it.
+const practiceBtn = $<HTMLButtonElement>('practice');
+practiceBtn.textContent = t('practiceButton');
+/** Re-checked on every (re)connect, so a server restart cannot leave it stale. */
+function refreshFlags(): void {
+  void fetch('/api/flags')
+    .then((r) =>
+      r.ok ? (r.json() as Promise<{ practiceArena: boolean }>) : { practiceArena: false },
+    )
+    .then((f) => {
+      practiceBtn.hidden = !f.practiceArena;
+    })
+    .catch(() => {});
+}
+refreshFlags();
+practiceBtn.addEventListener('click', () => {
+  if (inPractice) {
+    net.control({ t: 'leavePractice' });
+    return;
+  }
+  net.control({ t: 'practice' });
+  window.setTimeout(() => net.control({ t: 'respawn' }), 100);
+});
+
 againBtn.addEventListener('click', play);
 nameInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') play();
@@ -278,6 +349,7 @@ void fetch('/api/terms', { credentials: 'same-origin' })
   .catch(() => false)
   .then(async (moneyEnabled) => {
     const account = new AccountUi(moneyEnabled);
+    $('depositCta').addEventListener('click', () => account.openDeposit());
     // Reconnect the game socket so the server sees the new identity (the socket auto-reconnects on close).
     account.onIdentityChange = () => net.close();
     cashoutUi.onBalanceChange = () => void account.refresh();

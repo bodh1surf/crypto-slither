@@ -33,6 +33,8 @@ export class CashoutUi {
   private readonly toast: HTMLDivElement;
   private tier: Tier = TIERS.usd1;
   private paid = false;
+  /** Practice: the countdown works exactly as in paid play, but pays nothing. */
+  private practice = false;
   private partial = false;
   private endsAtTick: number | null = null;
   private cooldownUntilTick = 0;
@@ -64,7 +66,7 @@ export class CashoutUi {
   }
 
   private toggle(partialPrompt: boolean): void {
-    if (!this.alive || !this.visible || !this.paid) return;
+    if (!this.alive || !this.visible || !(this.paid || this.practice)) return;
     if (this.endsAtTick !== null) {
       this.send({ t: 'cashoutCancel' });
       return;
@@ -93,6 +95,7 @@ export class CashoutUi {
       case 'arena':
         this.tier = TIERS[m.tier as Tier['id']] ?? TIERS.usd1;
         this.paid = m.paid;
+        this.practice = m.practice;
         this.partial = m.partialCashout;
         break;
       case 'spawned':
@@ -152,7 +155,7 @@ export class CashoutUi {
     this.carried = carried;
     this.serverTick = serverTick;
     this.visible = alive;
-    this.btn.hidden = !(this.paid && this.alive && this.visible);
+    this.btn.hidden = !((this.paid || this.practice) && this.alive && this.visible);
     if (this.btn.hidden) return;
     if (this.endsAtTick !== null) {
       const left = Math.max(0, this.endsAtTick - this.serverTick);
@@ -172,8 +175,9 @@ export class CashoutUi {
       return;
     }
     // Net, not gross: what the player actually receives.
-    this.btn.textContent = t('cashoutButton', {
-      net: formatUsd(estimateNet(this.carried, this.tier)),
-    });
+    const net = formatUsd(estimateNet(this.carried, this.tier));
+    this.btn.textContent = this.practice
+      ? t('cashoutButtonPractice', { net })
+      : t('cashoutButton', { net });
   }
 }

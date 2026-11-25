@@ -29,6 +29,10 @@ export interface InputTelemetry {
 
 export class Player {
   conn: Connection | null;
+  /** Server-side practice bot. Bots never cash out and never appear in paid arenas. */
+  isBot = false;
+  /** Equipped cosmetic skin (wire id). Visual only. */
+  skin = 0;
   /** Tick at which the connection dropped, or null while connected. */
   disconnectedAtTick: number | null = null;
   readonly telemetry: InputTelemetry = {

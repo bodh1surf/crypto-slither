@@ -19,6 +19,7 @@ import { buildApp } from './server.js';
 import { startBank, type Bank } from './bank.js';
 import { ArenaStateStore } from './game/arenaState.js';
 import { flagsFrom } from './flags.js';
+import { GameRouter } from './game/router.js';
 import { startUwsTransport, type UwsTransport } from './net/uwsTransport.js';
 
 async function main(): Promise<void> {
@@ -61,12 +62,22 @@ async function main(): Promise<void> {
     bank.watchArena(arena);
   }
   const stateTimer = state ? setInterval(() => state.save(arena, false), 5000) : null;
-  const loop = new FixedLoop(() => arena.tick());
+  const router = new GameRouter(
+    arena,
+    {
+      enabled: flags.practiceArena,
+      maxSessions: config.PRACTICE_MAX_SESSIONS,
+      bots: config.PRACTICE_BOTS,
+      skill: config.PRACTICE_BOT_SKILL,
+    },
+    log,
+  );
+  const loop = new FixedLoop(() => router.tick());
 
   const app = await buildApp({
     config,
     log,
-    game: arena,
+    game: router,
     sessions,
     ...(bank
       ? {
@@ -89,7 +100,7 @@ async function main(): Promise<void> {
   loop.start();
 
   const statsTimer = setInterval(() => {
-    log.info({ ...arena.stats(), tickHist: loop.histogram.flush() }, 'tick stats');
+    log.info({ ...router.stats(), tickHist: loop.histogram.flush() }, 'tick stats');
   }, 10_000);
 
   let shuttingDown = false;
@@ -107,7 +118,7 @@ async function main(): Promise<void> {
     loop.stop();
     clearInterval(statsTimer);
     if (stateTimer) clearInterval(stateTimer);
-    const refunded = arena.shutdown(signal);
+    const refunded = router.shutdown(signal);
     state?.save(arena, true);
     log.warn({ refunded, audit: arena.audit() }, 'arena drained');
     await replay.flush();
