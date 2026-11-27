@@ -13,6 +13,33 @@ A server-authoritative multiplayer snake arena: skill-based, player versus playe
 | `DECISIONS.md`    | Every choice the spec left open, and the assumptions made.                                                                                                     |
 | `docs/CHANCE.md`  | Every random element in the game.                                                                                                                              |
 
+## Set up on another computer
+
+The latest work is on the `parity` branch, which is the repository's default for now. `main` holds phases 1–3 only, until the money code has been reviewed and merged.
+
+1. Install Node 24 or newer and Git, then turn on pnpm:
+
+   ```powershell
+   corepack enable
+   ```
+
+2. Clone and install:
+
+   ```powershell
+   git clone https://github.com/bodh1surf/crypto-slither.git
+   ```
+
+   ```powershell
+   cd crypto-slither; pnpm install
+   ```
+
+3. Game only (no money): run `pnpm dev`.
+4. Money side: start the database with `pnpm dev:db`, then give the server an `apps/server/.env` in one of two ways:
+   - **Fresh:** copy `.env.example` to `apps/server/.env` and fill in the secrets. The new computer gets new devnet deposit addresses and an empty database.
+   - **Same state as the old computer:** copy `apps/server/.env` and the whole `data/` folder across privately, by USB stick or your own cloud drive. **Never commit them.** They hold the keystore passphrase, the devnet keystore and payer wallet keys, and the local database.
+
+Neither `.env` nor `data/` is in Git; `.gitignore` excludes both on purpose.
+
 ## Develop
 
 ```powershell
