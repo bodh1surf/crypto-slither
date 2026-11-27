@@ -69,7 +69,8 @@ export const WALL_CONTRACT_TICKS = ticksFromSeconds(4);
 export const WALL_GROW_TICKS = ticksFromSeconds(2);
 
 // ---- Spawn ----
-export const SPAWN_PROTECTION_TICKS = ticksFromSeconds(1.5);
+/** Spawn protection removed (owner decision, parity): new snakes are vulnerable at once. */
+export const SPAWN_PROTECTION_TICKS = 0;
 export const SPAWN_CANDIDATES_MIN = 25;
 export const SPAWN_CANDIDATES_MAX = 30;
 export const SPAWN_WALL_MARGIN_FRACTION = 0.15;
@@ -94,8 +95,6 @@ export const ORB_SNAPSHOT_EVERY = 3;
 export const INTERP_DELAY_MS = 100;
 /** Server keeps at most this many queued inputs per player; extras are dropped. */
 export const MAX_INPUT_QUEUE = 8;
-/** Minimap data is delayed by this many ticks. */
-export const MINIMAP_DELAY_TICKS = ticksFromSeconds(2.5);
 
 // ---- Play value (phases 1-3 only; replaced by real stakes in phase 5) ----
 export const PLAY_VALUE_CENTS = 100n;

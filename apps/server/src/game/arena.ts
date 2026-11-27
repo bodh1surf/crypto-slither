@@ -43,8 +43,6 @@ import {
   encodeSnakeRecord,
   KEYFRAME_EVERY_TICKS,
   ORB_SNAPSHOT_EVERY,
-  MINIMAP_DELAY_TICKS,
-  encodeMinimap,
   maxMassForValue,
   splitExact,
   stepSnake,
@@ -129,8 +127,6 @@ export interface ArenaOptions {
   /** Paid arena: entry debits the stake from the account; guests cannot play. */
   paid?: boolean;
   treasury?: Treasury;
-  /** FLAG_PARTIAL_CASHOUT. */
-  partialCashout?: boolean;
   /** A paid snake's life ended (death, full cashout, or server fault): used for XP and stats. */
   onLifeEnded?: (info: {
     accountId: bigint;
@@ -138,7 +134,7 @@ export interface ArenaOptions {
     secondsAlive: number;
     cashedOut: boolean;
   }) => void;
-  /** Practice arena: bots only, nothing is paid, cashout countdown pays nothing, no minimap. */
+  /** Practice arena: bots only, nothing is paid, cashout countdown pays nothing. */
   practice?: boolean;
   /** Statistical flags for human review (collusion etc.). */
   onSuspicious?: (kind: SuspicionKind, details: Record<string, unknown>) => void;
@@ -255,7 +251,6 @@ export class Arena implements GameHost {
       paid: this.paid,
       practice: this.practice,
       stakeCents: this.tier.stake.toString(),
-      partialCashout: this.opts.partialCashout === true,
     });
     if (resumed && sn) {
       p.send({ t: 'spawned', snakeId: sn.id });
@@ -305,7 +300,7 @@ export class Arena implements GameHost {
       }
       this.requestPaidEntry(p);
     } else if (m.t === 'cashout') {
-      this.startCashout(p, m.amountCents);
+      this.startCashout(p);
     } else if (m.t === 'cashoutCancel') {
       const sn = this.byPlayer.get(p);
       if (sn?.cashout) {
@@ -356,18 +351,14 @@ export class Arena implements GameHost {
 
   // ------------------------------------------------------------- cashout
 
-  private startCashout(p: Player, amountCents: string | undefined): void {
+  private startCashout(p: Player): void {
     const sn = this.byPlayer.get(p);
     const reject = (reason: CashoutRejectReason): void => p.send({ t: 'cashoutRejected', reason });
     if (!sn) return reject('not_alive');
     if (p.isBot) return reject('unpaid_arena'); // bots never cash out
     if (sn.cashout) return reject('already');
     if (this.tickNo < sn.cashoutCooldownUntil) return reject('cooldown');
-    let requested: UsdCents | null = null;
-    if (amountCents !== undefined) {
-      if (this.opts.partialCashout !== true) return reject('partial_disabled');
-      requested = cents(BigInt(amountCents));
-    }
+    const requested = null as UsdCents | null; // full cashout only
     // Validate now so the player learns immediately; the amount is fixed at completion.
     const check = settleA({
       carried: sn.value,
@@ -559,42 +550,6 @@ export class Arena implements GameHost {
     return this.players.size;
   }
 
-  // ------------------------------------------------------------- minimap
-
-  private readonly minimapFrames: { tick: number; bytes: Uint8Array }[] = [];
-
-  /** Record a frame every 10 ticks; broadcast the one MINIMAP_DELAY_TICKS old once a second. */
-  private minimap(): void {
-    if (this.tickNo % 10 === 0) {
-      const heads: number[] = [];
-      let crown = -1;
-      let best = 0n;
-      let i = 0;
-      for (const s of this.snakes.values()) {
-        heads.push(s.motion.points[0] as number, s.motion.points[1] as number);
-        if (s.value > best) {
-          best = s.value;
-          crown = i;
-        }
-        i++;
-      }
-      this.minimapFrames.push({
-        tick: this.tickNo,
-        bytes: encodeMinimap(this.wall.radius, heads, crown),
-      });
-      while (
-        this.minimapFrames.length > 0 &&
-        (this.minimapFrames[0] as { tick: number }).tick < this.tickNo - MINIMAP_DELAY_TICKS - 20
-      ) {
-        this.minimapFrames.shift();
-      }
-    }
-    if (this.tickNo % 20 !== 0) return;
-    const frame = this.minimapFrames.find((f) => f.tick >= this.tickNo - MINIMAP_DELAY_TICKS);
-    if (!frame || frame.tick > this.tickNo - MINIMAP_DELAY_TICKS + 10) return; // not delayed enough yet
-    for (const p of this.players) p.conn?.sendBinary(frame.bytes);
-  }
-
   /** End a practice arena silently (play value only; nothing to refund). */
   dispose(): void {
     this.frozen = true;
@@ -776,15 +731,14 @@ export class Arena implements GameHost {
     if (this.tickInputs.length > 0)
       this.replay.write({ k: 'in', tick: this.tickNo, i: this.tickInputs });
     this.sendSnapshots();
-    if (!this.practice) this.minimap();
     this.lastTickCost = performance.now() - t0;
   }
 
   private moveSnakes(): void {
     for (const sn of this.snakes.values()) {
-      const intent = sn.player.conn
-        ? (sn.queue.shift() ?? { ...sn.lastIntent, seq: sn.ackSeq })
-        : sn.lastIntent;
+      // A disconnected snake stops where it is and can be killed (removed after the grace period).
+      if (!sn.player.conn) continue;
+      const intent = sn.queue.shift() ?? { ...sn.lastIntent, seq: sn.ackSeq };
       if (intent.seq > sn.ackSeq) sn.ackSeq = intent.seq;
       const prevAngle = sn.motion.angle;
       const res = stepSnake(sn.motion, intent);

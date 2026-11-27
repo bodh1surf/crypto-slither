@@ -12,7 +12,6 @@ import {
 } from '@arena/shared';
 import { AccountUi } from './account.js';
 import { sfx, unlockAudioOnFirstGesture } from './audio.js';
-import { Minimap } from './minimap.js';
 import { TouchInput, useTouch } from './touch.js';
 import { CashoutUi } from './cashout.js';
 import { t } from './copy/index.js';
@@ -72,7 +71,6 @@ const input = {
   },
 };
 document.body.classList.toggle('touch', touchMode);
-const minimap = new Minimap(touchMode);
 unlockAudioOnFirstGesture();
 let inPractice = false;
 const predictor = new Predictor();
@@ -107,7 +105,6 @@ const net = new Net(
     },
     onControl: (m: ServerControl) => handleControl(m),
     onSnapshot: (s, at) => handleSnapshot(s, at),
-    onMinimap: (f) => minimap.update(f),
   },
   lagMs,
 );
@@ -137,7 +134,6 @@ function handleControl(m: ServerControl): void {
       break;
     case 'arena':
       inPractice = m.practice;
-      minimap.setEnabled(!m.practice); // no minimap in practice
       $('practiceBanner').hidden = !m.practice;
       practiceBtn.textContent = m.practice ? t('leavePractice') : t('practiceButton');
       break;

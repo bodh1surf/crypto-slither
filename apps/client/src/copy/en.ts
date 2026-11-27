@@ -74,7 +74,7 @@ export const en = {
   how2: 'Eat pellets to grow. Boost to go faster: it burns length, never money.',
   how3: 'Make other snakes run into you. When a snake dies, everything it carried drops as gold.',
   how4: 'Collect gold to raise the value shown above your snake.',
-  how5: 'Cash out to keep it: a 3-second countdown, and you must survive it. Cashouts carry a 10% fee on the whole amount, stake included.',
+  how5: 'Hold Q (or the Cash out button) for 3 seconds to keep it, and survive until it completes. Cashouts carry a 10% fee on the whole amount, stake included.',
   faqLegitQ: 'Who runs this?',
   faqLegitA:
     'The operator named in the footer. Our hot wallet address and live reserves ratio are public.',
@@ -96,14 +96,13 @@ export const en = {
   noPayouts: 'No payouts yet.',
 
   // ---- Cashout ----
-  cashoutButton: 'Cash out (Q) · you receive {net}',
-  cashoutButtonPractice: 'Practice cash out (Q) · would receive {net}',
+  cashoutButton: 'Hold Q to cash out · you receive {net}',
+  cashoutButtonPractice: 'Hold Q (practice) · would receive {net}',
   cashedOutPractice:
     'Practice cash out: you would have received {net}. Nothing is paid in practice.',
-  cashoutCounting: 'Cashing out… {secs}s · stay alive (Q to cancel)',
+  cashoutCounting: 'Keep holding… {secs}s · stay alive',
   cashoutCooldown: 'Cash out (wait…)',
   cashoutMin: 'Cash out from $0.50',
-  partialPrompt: 'Amount to bank in dollars (the rest stays on your snake):',
   cashedOutMsg: 'Cashed out {gross}: fee {rake}, you received {net}.',
   cashedOutTitle: 'Cashed out',
   refundedTitle: 'Server problem: refunded',
@@ -113,7 +112,6 @@ export const en = {
   cashoutReject_cooldown: 'Wait a moment before starting another cashout.',
   cashoutReject_below_minimum: 'The minimum cashout is $0.50.',
   cashoutReject_invalid_amount: 'That amount cannot be cashed out.',
-  cashoutReject_partial_disabled: 'Partial cashout is not available yet.',
   cashoutReject_unpaid_arena: 'This arena does not pay out.',
   entryReject_sign_in_required: 'Sign in and deposit to play this arena.',
   entryReject_insufficient_balance:

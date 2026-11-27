@@ -3,7 +3,7 @@
  * drives every arena from the one fixed-timestep loop.
  *
  * Practice (FLAG_PRACTICE_ARENA, default off): one real player plus bots, same
- * map-size formula as paid, wall contracting 12% slower, no minimap, cashout
+ * map-size formula as paid, wall contracting 12% slower, cashout
  * countdown active but paying nothing. Sessions are capped because each one
  * is a full arena simulation.
  */

@@ -164,7 +164,7 @@ describe('websocket server', () => {
     expect(f.json()).toEqual({
       tier5: false,
       tier100: false,
-      practiceArena: false,
+      practiceArena: true, // launched
       battleRoyale: false,
     });
   });

@@ -35,7 +35,6 @@ export class CashoutUi {
   private paid = false;
   /** Practice: the countdown works exactly as in paid play, but pays nothing. */
   private practice = false;
-  private partial = false;
   private endsAtTick: number | null = null;
   private cooldownUntilTick = 0;
   /** Set by spawned/died/cashedOut messages. */
@@ -51,35 +50,49 @@ export class CashoutUi {
     this.btn = document.createElement('button');
     this.btn.className = 'cashout primary';
     this.btn.hidden = true;
-    this.btn.addEventListener('click', (e) => {
+    // Hold to cash out: press starts the 3 s countdown, releasing early cancels it.
+    const down = (e: Event): void => {
+      e.preventDefault();
       e.stopPropagation();
-      this.toggle(e.shiftKey);
-    });
+      this.press();
+    };
+    const up = (e: Event): void => {
+      e.stopPropagation();
+      this.release();
+    };
+    this.btn.addEventListener('pointerdown', down);
+    this.btn.addEventListener('pointerup', up);
+    this.btn.addEventListener('pointerleave', up);
+    this.btn.addEventListener('pointercancel', up);
+    this.btn.addEventListener('touchstart', down, { passive: false });
+    this.btn.addEventListener('touchend', up);
     this.toast = document.createElement('div');
     this.toast.className = 'toast';
     this.toast.hidden = true;
     document.body.append(this.btn, this.toast);
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'KeyQ' && !e.repeat && !(e.target instanceof HTMLInputElement))
-        this.toggle(e.shiftKey);
+      if (e.code === 'KeyQ' && !e.repeat && !(e.target instanceof HTMLInputElement)) this.press();
     });
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'KeyQ') this.release();
+    });
+    window.addEventListener('blur', () => this.release());
   }
 
-  private toggle(partialPrompt: boolean): void {
-    if (!this.alive || !this.visible || !(this.paid || this.practice)) return;
-    if (this.endsAtTick !== null) {
-      this.send({ t: 'cashoutCancel' });
-      return;
-    }
-    if (partialPrompt && this.partial) {
-      const v = window.prompt(t('partialPrompt'));
-      if (!v) return;
-      const c = Math.round(Number(v) * 100);
-      if (!Number.isInteger(c) || c <= 0) return;
-      this.send({ t: 'cashout', amountCents: String(c) });
-      return;
-    }
+  private holding = false;
+
+  private press(): void {
+    if (this.holding || !this.alive || !this.visible || !(this.paid || this.practice)) return;
+    if (this.endsAtTick !== null) return;
+    this.holding = true;
     this.send({ t: 'cashout' });
+  }
+
+  /** Letting go before the countdown completes cancels it (server applies the 1 s cooldown). */
+  private release(): void {
+    if (!this.holding) return;
+    this.holding = false;
+    if (this.endsAtTick !== null) this.send({ t: 'cashoutCancel' });
   }
 
   private show(msg: string, ms = 3500): void {
@@ -96,7 +109,6 @@ export class CashoutUi {
         this.tier = TIERS[m.tier as Tier['id']] ?? TIERS.usd1;
         this.paid = m.paid;
         this.practice = m.practice;
-        this.partial = m.partialCashout;
         break;
       case 'spawned':
         this.alive = true;

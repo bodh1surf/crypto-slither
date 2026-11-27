@@ -8,7 +8,6 @@ import { PROTOCOL_VERSION } from './constants.js';
 export const BIN = {
   input: 1,
   snapshot: 2,
-  minimap: 3,
 } as const;
 
 // ---------------------------------------------------------------- Input (C2S)
@@ -415,50 +414,6 @@ export function decodeHeaderAndSnake(
   return { header, snake: null };
 }
 
-// -------------------------------------------------------------- Minimap (S2C)
-// Delayed overview: wall radius and every head, quantised to int8 relative to
-// the radius. The crown marks the highest carried value; no values are sent.
-
-export interface MinimapFrame {
-  wallRadius: number;
-  /** Flat x,y pairs in [-1, 1] of the wall radius. */
-  dots: Float32Array;
-  /** Index into dots (pair index) of the crowned snake, or -1. */
-  crown: number;
-}
-
-export function encodeMinimap(
-  wallRadius: number,
-  heads: ArrayLike<number>,
-  crown: number,
-): Uint8Array {
-  const n = Math.min(0xfffe, heads.length >> 1);
-  const out = new Uint8Array(1 + 4 + 2 + 2 + n * 2);
-  const dv = new DataView(out.buffer);
-  dv.setUint8(0, BIN.minimap);
-  dv.setFloat32(1, wallRadius, true);
-  dv.setUint16(5, n, true);
-  dv.setUint16(7, crown >= 0 && crown < n ? crown : 0xffff, true);
-  const q = (v: number): number =>
-    Math.max(-127, Math.min(127, Math.round((v / wallRadius) * 127)));
-  for (let i = 0; i < n; i++) {
-    dv.setInt8(9 + i * 2, q(heads[i * 2] as number));
-    dv.setInt8(10 + i * 2, q(heads[i * 2 + 1] as number));
-  }
-  return out;
-}
-
-export function decodeMinimap(bytes: Uint8Array): MinimapFrame | null {
-  if (bytes.byteLength < 9 || bytes[0] !== BIN.minimap) return null;
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const n = dv.getUint16(5, true);
-  if (bytes.byteLength < 9 + n * 2) return null;
-  const c = dv.getUint16(7, true);
-  const dots = new Float32Array(n * 2);
-  for (let i = 0; i < n * 2; i++) dots[i] = dv.getInt8(9 + i) / 127;
-  return { wallRadius: dv.getFloat32(1, true), dots, crown: c === 0xffff ? -1 : c };
-}
-
 // ----------------------------------------------------------- Control (JSON)
 
 export type ClientControl =
@@ -466,21 +421,15 @@ export type ClientControl =
   | { t: 'ping'; c: number }
   | { t: 'respawn' }
   | { t: 'telemetry'; divergencePx: number }
-  /** Start a cashout. amountCents (decimal string) = partial cashout; omitted = everything. */
-  | { t: 'cashout'; amountCents?: string }
+  /** Start a cashout of everything carried (hold to cash out; release = cashoutCancel). */
+  | { t: 'cashout' }
   | { t: 'cashoutCancel' }
   /** Enter / leave the bots-only practice arena. */
   | { t: 'practice' }
   | { t: 'leavePractice' };
 
 export type CashoutRejectReason =
-  | 'not_alive'
-  | 'already'
-  | 'cooldown'
-  | 'below_minimum'
-  | 'invalid_amount'
-  | 'partial_disabled'
-  | 'unpaid_arena';
+  'not_alive' | 'already' | 'cooldown' | 'below_minimum' | 'invalid_amount' | 'unpaid_arena';
 
 export type EntryRejectReason =
   | 'sign_in_required'
@@ -530,7 +479,6 @@ export type ServerControl =
       paid: boolean;
       practice: boolean;
       stakeCents: string;
-      partialCashout: boolean;
     };
 
 export const NAME_MAX = 16;
@@ -571,11 +519,7 @@ export function parseClientControl(text: string): ClientControl | null {
         ? { t: 'telemetry', divergencePx: m['divergencePx'] }
         : null;
     case 'cashout': {
-      const a = m['amountCents'];
-      if (a === undefined) return { t: 'cashout' };
-      return typeof a === 'string' && /^[1-9][0-9]{0,12}$/.test(a)
-        ? { t: 'cashout', amountCents: a }
-        : null;
+      return m['amountCents'] === undefined ? { t: 'cashout' } : null;
     }
     case 'cashoutCancel':
       return { t: 'cashoutCancel' };

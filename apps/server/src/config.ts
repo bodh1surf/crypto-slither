@@ -112,10 +112,9 @@ const schema = z.object({
   FLAG_MEMBERSHIP: bool.default(false),
   FLAG_PRIVATE_LOBBIES: bool.default(false),
   FLAG_TOURNAMENTS: bool.default(false),
-  FLAG_PRACTICE_ARENA: bool.default(false),
+  FLAG_PRACTICE_ARENA: bool.default(true), // launched (parity with competitor)
   FLAG_RESPONSIBLE_LIMITS: bool.default(false),
   FLAG_BATTLE_ROYALE: bool.default(false),
-  FLAG_PARTIAL_CASHOUT: bool.default(false),
   FLAG_OWNER_DRAWS: bool.default(false),
   PRACTICE_MAX_SESSIONS: z.coerce.number().int().min(0).default(20),
   PRACTICE_BOTS: z.coerce.number().int().min(1).max(60).default(15),

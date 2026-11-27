@@ -108,7 +108,7 @@ async function newAccount(fundCents = 0n, terms = true): Promise<bigint> {
   return id;
 }
 
-function setup(opts: { partial?: boolean } = {}) {
+function setup() {
   const treasury = new LedgerTreasury(
     db,
     join(dir, `${randomUUID()}.ndjson`),
@@ -123,7 +123,6 @@ function setup(opts: { partial?: boolean } = {}) {
     log: silentLog,
     paid: true,
     treasury,
-    partialCashout: opts.partial === true,
     onSuspicious: (k, d) => alerts.raise('suspicious_play', k, d),
   });
   const join_ = (accountId: bigint | null): { player: Player; conn: FakeConn } => {
@@ -276,45 +275,6 @@ describe('cashout', () => {
     expect(last(conn, 'cashoutRejected')?.reason).toBe('below_minimum');
   });
 
-  it('partial cashout is refused while the flag is off', async () => {
-    const { arena, join } = setup({ partial: false });
-    const { player, conn } = join(await newAccount(100n));
-    await enter(arena, player);
-    arena.control(player, { t: 'cashout', amountCents: '50' });
-    expect(last(conn, 'cashoutRejected')?.reason).toBe('partial_disabled');
-  });
-
-  it('partial cashout (flag on) banks part and keeps playing with the rest', async () => {
-    const { arena, treasury, join } = setup({ partial: true });
-    const a = await newAccount(100n);
-    const { player, conn } = join(a);
-    const sn = await enter(arena, player);
-    sn.value = 800n as typeof sn.value;
-    await tx(db, (t) =>
-      postEntry(t, {
-        kind: 'test_inplay',
-        correlationId: randomUUID(),
-        postings: [
-          { code: L.fxUsd, currency: 'USD', amount: 700n },
-          { code: L.inPlay, currency: 'USD', amount: -700n },
-        ],
-      }),
-    );
-    arena.control(player, { t: 'cashout', amountCents: '500' });
-    for (let i = 0; i < CASHOUT_TICKS; i++) arena.tick();
-    expect(last(conn, 'cashedOut')).toMatchObject({
-      grossCents: '500',
-      rakeCents: '50',
-      netCents: '450',
-      remainingCents: '300',
-    });
-    expect(arena.snakes.get(sn.id)?.value).toBe(300n);
-    await treasury.flush();
-    expect(await playerBalanceCents(db, a)).toBe(450n);
-  });
-});
-
-describe('server faults and gold', () => {
   it('graceful shutdown credits everything a snake carried, with no fee', async () => {
     const { arena, treasury, join } = setup();
     const a = await newAccount(100n);

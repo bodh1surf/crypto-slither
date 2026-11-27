@@ -44,7 +44,6 @@ async function main(): Promise<void> {
     replay,
     onPlayerGone: (p) => sessions.remove(p),
     paid: bank !== null,
-    partialCashout: flags.partialCashout,
     ...(bank
       ? {
           treasury: bank.treasury,

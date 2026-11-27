@@ -298,3 +298,18 @@ Replays are NDJSON files in `REPLAY_DIR`, one per arena per UTC hour, deleted af
 - **XP:** earned in paid games only (not practice, not guests): 10 per game + 20 per kill + 1 per 10 s alive + 25 for a completed cashout, capped at 500 per game.
 - **Levels:** level L starts at 100·L·(L−1)/2 XP. Levels are cosmetic standing: no gameplay or payout effect.
 - **Review flag** (spec 11, "statistical flags on leaderboard top"): any all-time top-10 player with 20+ games and at least 80% of games cashed out raises a `leaderboard_review` alert. A human decides on any action.
+
+## 2026-11-27: Feature parity with the competitor (owner's decision)
+
+The owner asked to match Money Slither's feature set: remove what they don't have, add what they do.
+
+- **Removed:**
+  - the minimap
+  - partial cashout: full cashout only; the settlement functions still support `requested` internally and stay tested
+  - spawn protection (`SPAWN_PROTECTION_TICKS = 0`)
+  - press-to-start cashout, replaced by **hold Q (or hold the button) for 3 s**; releasing early cancels, with the 1 s cooldown
+- **Changed:**
+  - a disconnected snake now **stops** and can be killed; it's removed (and spills) after the 30 s grace if there's no reconnect
+  - the practice arena is **on by default**, since the competitor has one
+- **Kept, as recommended:** refunds on server faults, the public reserves page and payout feed, the net "you receive" figure on the cashout button, and server-authoritative anti-cheat.
+- **These override spec sections 3 and 4:** spawn protection, the 30 s keep-moving disconnect rule, and click-to-cash-out.
