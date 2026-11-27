@@ -45,6 +45,17 @@ const schema = z.object({
   COOKIE_SECURE: bool.optional(),
   TERMS_DIR: z.string().default('./terms'),
 
+  // ---- Google sign-in (enabled when all three are set) ----
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  /** Secret. */
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+  /** Public origin the browser uses, e.g. https://play.example.com (for the OAuth redirect). */
+  PUBLIC_BASE_URL: z.string().url().optional(),
+  /** Secret (32+ chars). Signs short-lived OAuth cookies. Required for Google sign-in. */
+  COOKIE_SECRET: z.string().min(32).optional(),
+  /** Discord invite shown in the lobby. */
+  DISCORD_URL: z.string().url().optional(),
+
   // ---- Solana ----
   SOLANA_CLUSTER: z.enum(['devnet', 'mainnet']).default('devnet'),
   SOLANA_RPC_URL: z.string().url().default('https://api.devnet.solana.com'),
@@ -106,7 +117,7 @@ const schema = z.object({
 
   // Feature flags: anything not launched defaults OFF.
   FLAG_MAINNET: bool.default(false),
-  FLAG_TIER_5: bool.default(false),
+  FLAG_TIER_10: bool.default(false),
   FLAG_TIER_100: bool.default(false),
   FLAG_STABLECOINS: bool.default(false),
   FLAG_MEMBERSHIP: bool.default(false),

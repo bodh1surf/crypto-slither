@@ -5,7 +5,7 @@
 import { cents, type UsdCents } from './money.js';
 
 export interface Tier {
-  id: 'usd1' | 'usd5' | 'usd100';
+  id: 'usd1' | 'usd10' | 'usd100';
   stake: UsdCents;
   rakeBps: bigint;
   rakeCap: UsdCents;
@@ -13,7 +13,8 @@ export interface Tier {
 
 export const TIERS: Record<Tier['id'], Tier> = {
   usd1: { id: 'usd1', stake: cents(100n), rakeBps: 1000n, rakeCap: cents(200n) },
-  usd5: { id: 'usd5', stake: cents(500n), rakeBps: 1000n, rakeCap: cents(200n) },
+  // $10 replaces the spec's $5 (parity with the competitor); same $2 cap as the other small tier.
+  usd10: { id: 'usd10', stake: cents(1000n), rakeBps: 1000n, rakeCap: cents(200n) },
   usd100: { id: 'usd100', stake: cents(10000n), rakeBps: 1000n, rakeCap: cents(500n) },
 };
 

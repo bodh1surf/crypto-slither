@@ -35,22 +35,59 @@ export class GameRouter implements GameHost {
   private practiceEntries = 0;
   private practiceCashouts = 0;
 
+  /** Paid arenas by tier id; `main` is the default ($1). */
+  private readonly tiers = new Map<string, Arena>();
+  /** Which paid arena each player is in (default: main). */
+  private readonly tierOf = new Map<Player, Arena>();
+
   constructor(
     readonly main: Arena,
     private readonly opts: PracticeOptions,
     private readonly log: Logger,
-  ) {}
+    /** Additional paid arenas ($10, $100), when their flags are on. */
+    others: readonly Arena[] = [],
+  ) {
+    this.tiers.set(main.tier.id, main);
+    for (const a of others) this.tiers.set(a.tier.id, a);
+  }
 
   get tickNo(): number {
     return this.main.tickNo;
   }
 
+  /** Every paid arena (for snapshots, state and reconciliation). */
+  get paidArenas(): Arena[] {
+    return [...this.tiers.values()];
+  }
+
+  private paidOf(p: Player): Arena {
+    return this.tierOf.get(p) ?? this.main;
+  }
+
   private arenaOf(p: Player): Arena {
-    return this.sessions.get(p)?.arena ?? this.main;
+    return this.sessions.get(p)?.arena ?? this.paidOf(p);
+  }
+
+  /** Move a player to another stake tier's arena (only while not alive in their current one). */
+  private selectTier(p: Player, tierId: string): void {
+    const target = this.tiers.get(tierId);
+    if (!target) {
+      p.send({ t: 'entryRejected', reason: 'tier_unavailable' });
+      return;
+    }
+    const current = this.paidOf(p);
+    if (current === target || this.sessions.has(p)) return;
+    if (!current.detachPlayer(p)) {
+      p.send({ t: 'entryRejected', reason: 'tier_unavailable' }); // alive (or entering) in the current tier
+      return;
+    }
+    if (target === this.main) this.tierOf.delete(p);
+    else this.tierOf.set(p, target);
+    target.join(p, false);
   }
 
   tick(): void {
-    this.main.tick();
+    for (const a of this.tiers.values()) a.tick();
     for (const [p, s] of this.sessions) {
       if (!p.conn) {
         this.end(p); // practice does not wait for reconnects
@@ -69,7 +106,7 @@ export class GameRouter implements GameHost {
 
   disconnected(p: Player): void {
     if (this.sessions.has(p)) this.end(p);
-    else this.main.disconnected(p);
+    else this.paidOf(p).disconnected(p);
   }
 
   input(p: Player, m: InputMsg): void {
@@ -78,10 +115,11 @@ export class GameRouter implements GameHost {
 
   control(p: Player, m: ClientControl): void {
     if (m.t === 'practice') return this.start(p);
+    if (m.t === 'selectTier') return this.selectTier(p, m.tier);
     if (m.t === 'leavePractice') {
       if (this.sessions.has(p)) {
         this.end(p);
-        this.main.join(p, false);
+        this.paidOf(p).join(p, false);
       }
       return;
     }
@@ -95,7 +133,7 @@ export class GameRouter implements GameHost {
     if (
       !this.opts.enabled ||
       this.sessions.size >= this.opts.maxSessions ||
-      !this.main.detachPlayer(p)
+      !this.paidOf(p).detachPlayer(p)
     ) {
       p.send({ t: 'entryRejected', reason: 'practice_unavailable' });
       return;
@@ -129,7 +167,9 @@ export class GameRouter implements GameHost {
 
   shutdown(reason: string): number {
     for (const p of [...this.sessions.keys()]) this.end(p);
-    return this.main.shutdown(reason);
+    let n = 0;
+    for (const a of this.tiers.values()) n += a.shutdown(reason);
+    return n;
   }
 
   stats(): Record<string, number> {

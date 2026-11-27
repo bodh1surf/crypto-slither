@@ -162,7 +162,7 @@ describe('websocket server', () => {
     expect(h.json()).toMatchObject({ ok: true, accepting: true });
     const f = await app!.fastify.inject({ url: '/api/flags' });
     expect(f.json()).toEqual({
-      tier5: false,
+      tier10: false,
       tier100: false,
       practiceArena: true, // launched
       battleRoyale: false,

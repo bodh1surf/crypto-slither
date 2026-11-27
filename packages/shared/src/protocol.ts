@@ -426,6 +426,8 @@ export type ClientControl =
   | { t: 'cashoutCancel' }
   /** Enter / leave the bots-only practice arena. */
   | { t: 'practice' }
+  /** Choose the stake tier ($1 / $10 / $100) before playing. */
+  | { t: 'selectTier'; tier: string }
   | { t: 'leavePractice' };
 
 export type CashoutRejectReason =
@@ -437,6 +439,7 @@ export type EntryRejectReason =
   | 'terms_required'
   | 'account_unavailable'
   | 'practice_unavailable'
+  | 'tier_unavailable'
   | 'unavailable';
 
 export interface RosterEntry {
@@ -525,6 +528,10 @@ export function parseClientControl(text: string): ClientControl | null {
       return { t: 'cashoutCancel' };
     case 'practice':
       return { t: 'practice' };
+    case 'selectTier':
+      return typeof m['tier'] === 'string' && /^usd(1|10|100)$/.test(m['tier'])
+        ? { t: 'selectTier', tier: m['tier'] }
+        : null;
     case 'leavePractice':
       return { t: 'leavePractice' };
     default:

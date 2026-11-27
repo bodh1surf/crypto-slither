@@ -9,6 +9,9 @@ import { formatSol, lamports } from '@arena/shared';
 import {
   AuthError,
   acceptedTermsVersion,
+  findGoogleAccount,
+  setDisplayName,
+  signupWithGoogle,
   createSession,
   login,
   recordTermsAcceptance,
@@ -26,6 +29,14 @@ import type { Custody } from './solana/custody.js';
 import { extractSignatures, type DepositService } from './solana/deposits.js';
 import type { WithdrawalService } from './solana/withdrawals.js';
 import { buySkin, equipSkin, equippedSkin, ownedSkins } from './auth/cosmetics.js';
+import {
+  authorizeUrl,
+  pkcePair,
+  type GoogleConfig,
+  type GoogleExchanger,
+  type GoogleIdentity,
+} from './auth/google.js';
+import { randomBytes } from 'node:crypto';
 import { accountProgress, setLeaderboardVisibility, type Leaderboard } from './auth/progress.js';
 import type { Logger } from './logger.js';
 import { DEFAULT_SKIN, SKINS } from '@arena/shared';
@@ -41,6 +52,8 @@ export interface ApiDeps {
   withdrawals: WithdrawalService;
   leaderboard: Leaderboard;
   log: Logger;
+  /** Present only when Google sign-in is fully configured. */
+  google?: { cfg: GoogleConfig; exchange: GoogleExchanger };
   limiters: { auth: RateLimiter; depositAddr: RateLimiter; withdraw: RateLimiter };
 }
 
@@ -64,7 +77,8 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
   const origins = config.CORS_ORIGINS.split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  await app.register(cookie);
+  // Signed cookies (OAuth state) need a secret; session cookies are random tokens and need none.
+  await app.register(cookie, config.COOKIE_SECRET ? { secret: config.COOKIE_SECRET } : {});
   app.decorateRequest('account', null);
 
   app.addHook('preHandler', async (req) => {
@@ -263,6 +277,106 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
     const acc = requireAccount(req, reply);
     if (!acc) return reply;
     return d.withdrawals.history(acc.accountId);
+  });
+
+  // ------------------------------------------------------ google sign-in
+  app.get('/api/auth/providers', async () => ({ google: d.google !== undefined }));
+  app.get('/api/lobby', async () => ({ discordUrl: config.DISCORD_URL ?? null }));
+
+  if (d.google) {
+    const g = d.google;
+    const short = {
+      httpOnly: true,
+      sameSite: 'lax' as const,
+      secure,
+      path: '/api/auth/google',
+      signed: true,
+      maxAge: 600,
+    };
+    app.get('/api/auth/google/start', async (_req, reply) => {
+      const state = randomBytes(16).toString('base64url');
+      const { verifier, challenge } = pkcePair();
+      void reply.setCookie('g_oauth', JSON.stringify({ state, verifier }), short);
+      return reply.redirect(authorizeUrl(g.cfg, state, challenge));
+    });
+    app.get('/api/auth/google/callback', async (req, reply) => {
+      const q = req.query as Record<string, string | undefined>;
+      const raw = req.cookies['g_oauth'];
+      const unsigned = raw ? req.unsignCookie(raw) : null;
+      void reply.clearCookie('g_oauth', { path: '/api/auth/google' });
+      if (!unsigned?.valid || !unsigned.value || !q['code'] || !q['state'])
+        return reply.redirect('/?auth=failed');
+      const saved = JSON.parse(unsigned.value) as { state: string; verifier: string };
+      if (saved.state !== q['state']) return reply.redirect('/?auth=failed');
+      let ident: GoogleIdentity;
+      try {
+        ident = await g.exchange(q['code'], saved.verifier);
+      } catch (err) {
+        d.log.warn({ err: (err as Error).message }, 'google sign-in failed');
+        return reply.redirect('/?auth=failed');
+      }
+      try {
+        const existing = await findGoogleAccount(db, ident.sub, ident.email);
+        if (existing !== null) {
+          setSession(reply, await createSession(db, existing, req.ip, config.SESSION_TTL_DAYS));
+          return reply.redirect('/');
+        }
+      } catch (err) {
+        if (err instanceof AuthError) return reply.redirect('/?auth=unavailable');
+        throw err;
+      }
+      void reply.setCookie('g_pending', JSON.stringify(ident), { ...short, maxAge: 900 });
+      return reply.redirect('/?complete=google');
+    });
+    const pending = (req: FastifyRequest): GoogleIdentity | null => {
+      const raw = req.cookies['g_pending'];
+      const u = raw ? req.unsignCookie(raw) : null;
+      return u?.valid && u.value ? (JSON.parse(u.value) as GoogleIdentity) : null;
+    };
+    app.get('/api/auth/google/pending', async (req, reply) => {
+      const p = pending(req);
+      if (!p) return reply.code(404).send({ error: 'none' });
+      return { email: p.email, name: p.name.slice(0, 16) };
+    });
+    app.post('/api/auth/google/complete', async (req, reply) => {
+      const p = pending(req);
+      if (!p)
+        return reply
+          .code(400)
+          .send({ error: 'expired', message: 'Sign-in expired. Try Google again.' });
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      try {
+        const id = await signupWithGoogle(db, terms, p, {
+          displayName: str(b['displayName'], 40),
+          ageConfirmed: b['ageConfirmed'] === true,
+          termsAccepted: b['termsAccepted'] === true,
+          termsVersion: typeof b['termsVersion'] === 'number' ? b['termsVersion'] : -1,
+          termsHash: str(b['termsHash'], 100),
+          ip: req.ip,
+          userAgent: req.headers['user-agent'] ?? null,
+        });
+        void reply.clearCookie('g_pending', { path: '/api/auth/google' });
+        setSession(reply, await createSession(db, id, req.ip, config.SESSION_TTL_DAYS));
+        return { ok: true };
+      } catch (err) {
+        return authError(reply, err);
+      }
+    });
+  }
+
+  app.post('/api/me/name', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    try {
+      await setDisplayName(
+        db,
+        acc.accountId,
+        str(((req.body ?? {}) as Record<string, unknown>)['displayName'], 40),
+      );
+      return { ok: true };
+    } catch (err) {
+      return authError(reply, err);
+    }
   });
 
   // -------------------------------------------------------- leaderboard

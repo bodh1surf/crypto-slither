@@ -3,7 +3,15 @@
  * and trust footer. Plain DOM; every string comes from copy/en.ts.
  */
 import qrcode from 'qrcode-generator';
-import { cents, formatSol, formatUsd, lamports, levelOf } from '@arena/shared';
+import {
+  cents,
+  centsToLamportsFloor,
+  formatSol,
+  formatUsd,
+  lamports,
+  levelOf,
+  microUsdPerSol,
+} from '@arena/shared';
 import { t } from './copy/index.js';
 import type { CopyKey } from './copy/en.js';
 import { savedControlMode } from './touch.js';
@@ -202,11 +210,21 @@ export class AccountUi {
       autocomplete: mode === 'signup' ? 'new-password' : 'current-password',
     });
     const form = el('form', { className: 'stack' });
-    form.append(
-      el('h2', { textContent: mode === 'signup' ? t('createAccount') : t('signIn') }),
-      email,
-      password,
-    );
+    form.append(el('h2', { textContent: mode === 'signup' ? t('createAccount') : t('signIn') }));
+    if (await this.googleEnabled()) {
+      form.append(
+        el('button', {
+          type: 'button',
+          className: 'google',
+          textContent: t('continueGoogle'),
+          onclick: () => {
+            location.href = '/api/auth/google/start';
+          },
+        }),
+        el('p', { className: 'muted', textContent: t('orEmail') }),
+      );
+    }
+    form.append(email, password);
 
     let name: HTMLInputElement | null = null;
     let age: HTMLInputElement | null = null;
@@ -520,7 +538,38 @@ export class AccountUi {
       return;
     }
     const nodes: Node[] = [];
+    // Signed-in players use their account name; the guest name box is hidden.
+    const guestName = document.getElementById('name');
+    if (guestName) guestName.hidden = this.me !== null;
     if (this.me) {
+      const me = this.me;
+      nodes.push(
+        el(
+          'div',
+          { className: 'lobby-name' },
+          el('strong', { textContent: me.displayName }),
+          el('button', {
+            className: 'link',
+            textContent: '✎',
+            title: t('editName'),
+            onclick: async () => {
+              const v = window.prompt(t('editName'), me.displayName);
+              if (v === null) return;
+              const r = await api<{ message?: string }>('/api/me/name', {
+                method: 'POST',
+                body: { displayName: v },
+              });
+              if (!r.ok) {
+                window.alert(r.data.message ?? t('editNameFailed'));
+                return;
+              }
+              await this.refresh();
+              this.onIdentityChange(); // reconnect so the new name is used in game
+            },
+          }),
+        ),
+      );
+      nodes.push(await this.walletBox());
       const lv = levelOf(this.me.xp);
       const fill = el('div', { className: 'fill' });
       fill.style.width = `${Math.round((100 * lv.into) / lv.span)}%`;
@@ -551,7 +600,133 @@ export class AccountUi {
         ),
       );
     }
+    const lobby = await api<{ discordUrl: string | null }>('/api/lobby');
+    if (lobby.ok && lobby.data.discordUrl) {
+      nodes.push(
+        el('a', {
+          className: 'button discord',
+          href: lobby.data.discordUrl,
+          target: '_blank',
+          rel: 'noopener',
+          textContent: t('discord'),
+        }),
+      );
+    }
     box.replaceChildren(...nodes);
+  }
+
+  private providers: Promise<{ google: boolean }> | null = null;
+  private async googleEnabled(): Promise<boolean> {
+    this.providers ??= api<{ google: boolean }>('/api/auth/providers').then((r) =>
+      r.ok ? r.data : { google: false },
+    );
+    return (await this.providers).google;
+  }
+
+  /** Lobby wallet shortcuts: balance in $ and SOL, copy address, refresh, add funds, withdraw. */
+  private async walletBox(): Promise<HTMLElement> {
+    const me = this.me as Me;
+    const usd = cents(BigInt(me.balanceCents));
+    const reserves = await api<{ priceMicroUsd: string | null }>('/api/reserves');
+    const price =
+      reserves.ok && reserves.data.priceMicroUsd
+        ? microUsdPerSol(BigInt(reserves.data.priceMicroUsd))
+        : null;
+    const sol = price ? formatSol(centsToLamportsFloor(usd, price)) : '';
+    const copy = el('button', {
+      className: 'secondary small',
+      textContent: t('copyAddress'),
+      onclick: async () => {
+        const d = await api<{ address: string }>('/api/wallet/deposit');
+        if (d.ok) {
+          await navigator.clipboard.writeText(d.data.address);
+          copy.textContent = t('copied');
+        }
+      },
+    });
+    return el(
+      'div',
+      { className: 'lobby-wallet' },
+      el('div', { className: 'bal-big', textContent: formatUsd(usd) }),
+      el('div', { className: 'muted', textContent: sol }),
+      el(
+        'div',
+        { className: 'row' },
+        copy,
+        el('button', {
+          className: 'secondary small',
+          textContent: t('refreshBalance'),
+          onclick: () => void this.refresh(),
+        }),
+      ),
+      el(
+        'div',
+        { className: 'row' },
+        el('button', {
+          className: 'primary small',
+          textContent: t('addFunds'),
+          onclick: () => void this.showWallet(),
+        }),
+        el('button', {
+          className: 'secondary small',
+          textContent: t('withdrawShort'),
+          onclick: () => void this.showWallet(),
+        }),
+      ),
+    );
+  }
+
+  /** First Google sign-in: finish signup with name, 18+ and Terms. */
+  async maybeCompleteGoogle(): Promise<void> {
+    const params = new URLSearchParams(location.search);
+    if (params.get('auth') === 'failed') window.alert(t('googleFailed'));
+    if (params.get('complete') !== 'google') return;
+    history.replaceState(null, '', location.pathname);
+    const p = await api<{ email: string; name: string }>('/api/auth/google/pending');
+    if (!p.ok) return;
+    const err = el('p', { className: 'error' });
+    const name = el('input', { placeholder: t('displayName'), maxLength: 16, value: p.data.name });
+    const age = el('input', { type: 'checkbox' });
+    const accept = el('input', { type: 'checkbox' });
+    const form = el(
+      'form',
+      { className: 'stack' },
+      el('h2', { textContent: t('finishSignup') }),
+      el('p', { className: 'muted', textContent: p.data.email }),
+      name,
+      el('label', { className: 'check' }, age, ` ${t('ageConfirm')}`),
+      el('label', { className: 'check' }, accept, ` ${t('termsConfirm')}`),
+      el('button', {
+        type: 'button',
+        className: 'link',
+        textContent: t('viewTerms'),
+        onclick: () => void this.showTerms(false),
+      }),
+      err,
+      el('button', { type: 'submit', className: 'primary', textContent: t('createAccount') }),
+    );
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const terms = await this.loadTerms();
+      const r = await api<{ message?: string; error?: string }>('/api/auth/google/complete', {
+        method: 'POST',
+        body: {
+          displayName: name.value,
+          ageConfirmed: age.checked,
+          termsAccepted: accept.checked,
+          termsVersion: terms.version,
+          termsHash: terms.hash,
+        },
+      });
+      if (!r.ok) {
+        err.textContent = r.data.message ?? r.data.error ?? 'Something went wrong.';
+        return;
+      }
+      this.close();
+      await this.refresh();
+      this.onIdentityChange();
+    };
+    this.open(form);
   }
 
   private async showLeaderboard(period: 'all' | 'week'): Promise<void> {

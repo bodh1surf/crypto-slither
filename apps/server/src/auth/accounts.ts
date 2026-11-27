@@ -123,7 +123,8 @@ export async function login(db: Db, email: string, password: string): Promise<bi
     await argonVerify(await dummyHash, password).catch(() => false);
     throw new AuthError('bad_credentials', 'Email or password is incorrect.');
   }
-  if (!(await argonVerify(row.password_hash, password))) {
+  // Google-only accounts have no password and cannot sign in with one.
+  if (row.password_hash === '' || !(await argonVerify(row.password_hash, password))) {
     throw new AuthError('bad_credentials', 'Email or password is incorrect.');
   }
   if (row.status !== 'active')
@@ -171,4 +172,94 @@ export async function revokeSession(q: Queryable, token: string): Promise<void> 
     'UPDATE sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL',
     [sha256(token)],
   );
+}
+
+/** Existing account for a Google identity: by Google id, else by (verified) email, which links it. */
+export async function findGoogleAccount(
+  db: Db,
+  sub: string,
+  email: string,
+): Promise<bigint | null> {
+  const bySub = await db.query<{ id: bigint; status: string }>(
+    'SELECT id, status FROM accounts WHERE google_sub = $1',
+    [sub],
+  );
+  if (bySub.rows[0]) {
+    if (bySub.rows[0].status !== 'active')
+      throw new AuthError('account_unavailable', 'This account is not active.');
+    return bySub.rows[0].id;
+  }
+  const byEmail = await db.query<{ id: bigint; status: string }>(
+    'UPDATE accounts SET google_sub = $1 WHERE lower(email) = lower($2) AND google_sub IS NULL RETURNING id, status',
+    [sub, email],
+  );
+  const row = byEmail.rows[0];
+  if (!row) return null;
+  if (row.status !== 'active')
+    throw new AuthError('account_unavailable', 'This account is not active.');
+  return row.id;
+}
+
+/** New account from a verified Google identity, with the same 18+ and Terms evidence as email signup. */
+export async function signupWithGoogle(
+  db: Db,
+  terms: TermsDoc,
+  g: { sub: string; email: string },
+  s: {
+    displayName: string;
+    ageConfirmed: boolean;
+    termsAccepted: boolean;
+    termsVersion: number;
+    termsHash: string;
+    ip: string;
+    userAgent: string | null;
+  },
+): Promise<bigint> {
+  const name = s.displayName.trim();
+  if (name.length < 2 || name.length > 16 || /[\p{C}<>]/u.test(name)) {
+    throw new AuthError('invalid_name', 'Name must be 2 to 16 characters.');
+  }
+  if (s.ageConfirmed !== true)
+    throw new AuthError('age_not_confirmed', 'You must confirm you are 18 or over.');
+  if (s.termsAccepted !== true)
+    throw new AuthError('terms_not_accepted', 'You must accept the Terms.');
+  if (s.termsVersion !== terms.version || s.termsHash !== terms.hash) {
+    throw new AuthError(
+      'terms_outdated',
+      'The Terms have changed. Please review the current version.',
+    );
+  }
+  try {
+    return await tx(db, async (t) => {
+      const r = await t.query<{ id: bigint }>(
+        `INSERT INTO accounts (email, password_hash, display_name, created_ip, age_confirmed_at, age_confirmed_ip, google_sub)
+         VALUES ($1, '', $2, $3, now(), $3, $4) RETURNING id`,
+        [g.email, name, s.ip, g.sub],
+      );
+      const id = (r.rows[0] as { id: bigint }).id;
+      await recordTermsAcceptance(t, id, terms, s.ip, s.userAgent);
+      await ensurePlayerAccount(t, id);
+      return id;
+    });
+  } catch (err) {
+    if ((err as { code?: string }).code === '23505')
+      throw new AuthError('email_taken', 'That account already exists. Sign in instead.');
+    throw err;
+  }
+}
+
+/** Change the display name shown in game and on the leaderboard. */
+export async function setDisplayName(
+  db: Queryable,
+  accountId: bigint,
+  displayName: string,
+): Promise<void> {
+  const name = displayName.trim();
+  if (name.length < 2 || name.length > 16 || /[\p{C}<>]/u.test(name)) {
+    throw new AuthError('invalid_name', 'Name must be 2 to 16 characters.');
+  }
+  await db.query('UPDATE accounts SET display_name = $2 WHERE id = $1', [
+    accountId.toString(),
+    name,
+  ]);
 }

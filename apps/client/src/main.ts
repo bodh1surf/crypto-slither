@@ -134,6 +134,8 @@ function handleControl(m: ServerControl): void {
       break;
     case 'arena':
       inPractice = m.practice;
+      if (!m.practice) currentTier = m.tier;
+      renderTiers();
       $('practiceBanner').hidden = !m.practice;
       practiceBtn.textContent = m.practice ? t('leavePractice') : t('practiceButton');
       break;
@@ -317,12 +319,39 @@ practiceBtn.textContent = t('practiceButton');
 function refreshFlags(): void {
   void fetch('/api/flags')
     .then((r) =>
-      r.ok ? (r.json() as Promise<{ practiceArena: boolean }>) : { practiceArena: false },
+      r.ok
+        ? (r.json() as Promise<{ practiceArena: boolean; tier10: boolean; tier100: boolean }>)
+        : { practiceArena: false, tier10: false, tier100: false },
     )
     .then((f) => {
       practiceBtn.hidden = !f.practiceArena;
+      tierFlags = { tier10: f.tier10, tier100: f.tier100 };
+      renderTiers();
     })
     .catch(() => {});
+}
+
+// Stake tiers ($1 / $10 / $100). Disabled tiers show "soon".
+const TIER_BUTTONS = [
+  { id: 'usd1', label: '$1', flag: null },
+  { id: 'usd10', label: '$10', flag: 'tier10' },
+  { id: 'usd100', label: '$100', flag: 'tier100' },
+] as const;
+let currentTier = 'usd1';
+let tierFlags: Record<string, boolean> = {};
+function renderTiers(): void {
+  const box = $('tiers');
+  box.replaceChildren(
+    ...TIER_BUTTONS.map((tb) => {
+      const open = tb.flag === null || tierFlags[tb.flag] === true;
+      const b = document.createElement('button');
+      b.textContent = open ? tb.label : `${tb.label} · ${t('tierSoon')}`;
+      b.disabled = !open || inPractice;
+      b.classList.toggle('selected', tb.id === currentTier);
+      b.onclick = () => net.control({ t: 'selectTier', tier: tb.id });
+      return b;
+    }),
+  );
 }
 refreshFlags();
 practiceBtn.addEventListener('click', () => {
@@ -350,6 +379,7 @@ void fetch('/api/terms', { credentials: 'same-origin' })
     account.onIdentityChange = () => net.close();
     cashoutUi.onBalanceChange = () => void account.refresh();
     await account.refresh();
+    await account.maybeCompleteGoogle();
     window.setInterval(() => void account.refresh(), 15_000);
   });
 

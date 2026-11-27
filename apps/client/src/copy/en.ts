@@ -115,7 +115,9 @@ export const en = {
   cashoutReject_unpaid_arena: 'This arena does not pay out.',
   entryReject_sign_in_required: 'Sign in and deposit to play this arena.',
   entryReject_insufficient_balance:
-    'Your balance is below the $1.00 stake. Open Wallet to deposit.',
+    'Your balance is below this lobby’s stake. Open Wallet to deposit.',
+  entryReject_tier_unavailable: 'That lobby is not open yet (or finish your current game first).',
+  tierSoon: 'soon',
   entryReject_terms_required: 'Please accept the current Terms to play.',
   entryReject_account_unavailable: 'This account cannot play right now.',
   entryReject_unavailable: 'Entry is unavailable right now. Please try again.',
@@ -151,6 +153,19 @@ export const en = {
   noWinners: 'No winners yet. Be the first.',
   showOnBoard: 'Show my name and winnings on the leaderboard',
   boardNote: 'Winnings = cashed out after the fee, minus stakes.',
+
+  // ---- Lobby parity ----
+  continueGoogle: 'Continue with Google',
+  orEmail: 'or use email',
+  finishSignup: 'Finish creating your account',
+  googleFailed: 'Google sign-in did not complete. Please try again.',
+  editName: 'Change your display name',
+  editNameFailed: 'That name cannot be used.',
+  copyAddress: 'Copy address',
+  refreshBalance: '⟳ Refresh',
+  addFunds: 'Add funds',
+  withdrawShort: 'Withdraw',
+  discord: 'Discord',
 
   // ---- Settings ----
   controls: 'Controls',

@@ -8,6 +8,14 @@
       content="Skill-based, player versus player snake arena. No random draw."
     />
     <title>Snake Arena</title>
+    <!-- Add to home screen (Android/Chrome manifest, iOS meta tags). -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#0b0f17" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Snake Arena" />
     <style>
       :root {
         color-scheme: dark;
@@ -321,6 +329,27 @@
           padding: 24px;
         }
       }
+      .tiers {
+        display: flex;
+        gap: 8px;
+        justify-content: center;
+        margin: 12px 0 4px;
+      }
+      .tiers button {
+        margin: 0;
+        min-width: 70px;
+        background: #1c2436;
+        color: #e8ecf3;
+        border: 2px solid #263048;
+      }
+      .tiers button.selected {
+        border-color: #f5c542;
+        color: #f5c542;
+      }
+      .tiers button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
       .levelbar {
         margin: 10px auto 4px;
         width: 240px;
@@ -356,6 +385,33 @@
         color: #6b7280;
         width: 2em;
       }
+      .lobby-name {
+        margin-top: 10px;
+        font-size: 18px;
+      }
+      .lobby-wallet {
+        margin: 10px auto;
+        padding: 10px;
+        border: 1px solid #263048;
+        border-radius: 10px;
+        max-width: 280px;
+      }
+      .lobby-wallet .bal-big {
+        font-size: 24px;
+        font-weight: 700;
+        color: #f5c542;
+      }
+      .lobby-wallet .row {
+        justify-content: center;
+      }
+      button.google {
+        background: #fff;
+        color: #1f1f1f;
+      }
+      a.button.discord {
+        background: #5865f2;
+        margin-top: 10px;
+      }
       .mini-board {
         text-align: left;
         margin-top: 10px;
@@ -375,6 +431,7 @@
       <h1>Snake Arena</h1>
       <p id="tagline"></p>
       <input id="name" maxlength="16" autocomplete="off" /><br />
+      <div id="tiers" class="tiers"></div>
       <button id="play"></button><br />
       <button id="practice" class="secondary" hidden></button>
       <p id="controls" style="font-size: 13px"></p>

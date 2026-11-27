@@ -27,7 +27,8 @@ import { ChainOutbox } from './solana/outbox.js';
 import { WithdrawalService, isValidDestination } from './solana/withdrawals.js';
 import { OwnerPayouts } from './solana/ownerPayouts.js';
 import { Leaderboard, recordLife } from './auth/progress.js';
-import type { LifeSummary } from '@arena/shared';
+import { googleExchanger, type GoogleExchanger } from './auth/google.js';
+import { TIERS, type LifeSummary } from '@arena/shared';
 import { LedgerTreasury, type Treasury } from './game/treasury.js';
 import { L, balanceOf } from './ledger/ledger.js';
 import type { AlertSink } from './alerts.js';
@@ -40,13 +41,15 @@ export interface Bank {
     cookieHeader: string | undefined,
   ): Promise<{ key: string; name: string; skin: number } | null>;
   wsLimiter: RateLimiter;
-  /** Ledger link for the paid $1 arena (journal replayed at boot). */
-  treasury: Treasury;
+  /** Ledger link for each paid tier's arena (each journal replayed at boot). */
+  treasuryFor(tierId: string): Treasury;
   alerts: AlertSink;
   /** Award XP and stats when a paid snake's life ends (fire-and-forget; not a money path). */
   recordLife(accountId: bigint, l: LifeSummary): void;
   /** Start periodic book-vs-game reconciliation for an arena. */
-  watchArena(arena: { valueInPlay(): bigint; pendingEntryCount(): number }): void;
+  watchArenas(
+    arenas: readonly { valueInPlay(): bigint; pendingEntryCount(): number; tier: { id: string } }[],
+  ): void;
   stop(): Promise<void>;
 }
 
@@ -63,7 +66,7 @@ export function parseCookie(header: string | undefined, name: string): string | 
 export async function startBank(
   config: Config,
   log: Logger,
-  overrides: { chain?: Chain; keystore?: KeyStore } = {},
+  overrides: { chain?: Chain; keystore?: KeyStore; googleExchange?: GoogleExchanger } = {},
 ): Promise<Bank> {
   if (!config.DATABASE_URL) throw new Error('DATABASE_URL is required for the money side');
   const db = createDb(config.DATABASE_URL);
@@ -207,13 +210,38 @@ export async function startBank(
       : new MemoryTokenBucket(perMin, perMin);
 
   const leaderboard = new Leaderboard(db, alerts, log);
-  const treasury = new LedgerTreasury(
-    db,
-    join(config.MONEY_JOURNAL_DIR, 'usd1.ndjson'),
-    terms.version,
-    log,
-  );
-  await treasury.recover();
+  const googleCfg =
+    config.GOOGLE_CLIENT_ID &&
+    config.GOOGLE_CLIENT_SECRET &&
+    config.PUBLIC_BASE_URL &&
+    config.COOKIE_SECRET
+      ? {
+          clientId: config.GOOGLE_CLIENT_ID,
+          clientSecret: config.GOOGLE_CLIENT_SECRET,
+          redirectUri: `${config.PUBLIC_BASE_URL.replace(/\/$/, '')}/api/auth/google/callback`,
+        }
+      : null;
+  const google = googleCfg
+    ? { cfg: googleCfg, exchange: overrides.googleExchange ?? googleExchanger(googleCfg) }
+    : null;
+  if (!google)
+    log.info(
+      'Google sign-in not configured (GOOGLE_CLIENT_ID/SECRET, PUBLIC_BASE_URL, COOKIE_SECRET)',
+    );
+  // One journal per tier. All are replayed at boot, including tiers that are now switched off.
+  const treasuries = new Map<string, LedgerTreasury>();
+  for (const id of Object.keys(TIERS)) {
+    const t = new LedgerTreasury(
+      db,
+      join(config.MONEY_JOURNAL_DIR, `${id}.ndjson`),
+      terms.version,
+      log,
+    );
+    await t.recover();
+    treasuries.set(id, t);
+  }
+  const pendingAll = (): bigint =>
+    [...treasuries.values()].reduce((s, t) => s + t.pendingTotal(), 0n);
 
   const timers = [
     ...(ownerPayouts
@@ -265,6 +293,7 @@ export async function startBank(
         withdrawals,
         leaderboard,
         log,
+        ...(google ? { google } : {}),
       }),
     resolveAccount: async (cookieHeader) => {
       const acc = await resolveSession(db, parseCookie(cookieHeader, SESSION_COOKIE));
@@ -272,33 +301,37 @@ export async function startBank(
       const skin = skinById(await equippedSkin(db, acc.accountId))?.wireId ?? 0;
       return { key: `acct:${acc.accountId.toString()}`, name: acc.displayName, skin };
     },
-    treasury,
+    treasuryFor: (tierId) => {
+      const t = treasuries.get(tierId);
+      if (!t) throw new Error(`no treasury for tier ${tierId}`);
+      return t;
+    },
     alerts,
     recordLife: (accountId, l) => {
       void recordLife(db, accountId, l).catch((err: unknown) =>
         log.warn({ err }, 'recordLife failed'),
       );
     },
-    watchArena: (arena) => {
-      // The ledger's in_play liability must equal the value in the arena plus
-      // settlements journaled but not yet posted. Checked once a minute.
+    watchArenas: (arenas) => {
+      // The ledger's in_play liability (shared by all tiers) must equal the value in
+      // every paid arena plus settlements journaled but not yet posted. Checked once a minute.
       let strikes = 0;
       timers.push(
         setInterval(() => {
           void (async () => {
-            if (arena.pendingEntryCount() > 0) return;
+            if (arenas.some((a) => a.pendingEntryCount() > 0)) return;
             const book = -(await balanceOf(db, L.inPlay));
-            const game = arena.valueInPlay() + treasury.pendingTotal();
+            const game = arenas.reduce((s, a) => s + a.valueInPlay(), 0n) + pendingAll();
             strikes = book === game ? 0 : strikes + 1;
             if (strikes >= 2)
-              alerts.raise('book_game_mismatch', 'usd1', { bookCents: book, gameCents: game });
+              alerts.raise('book_game_mismatch', 'in_play', { bookCents: book, gameCents: game });
           })().catch((e: unknown) => log.error({ err: e }, 'reconcile loop'));
         }, 60_000),
       );
     },
     stop: async () => {
       for (const t of timers) clearInterval(t);
-      await treasury.flush();
+      for (const t of treasuries.values()) await t.flush();
       price.stop();
       // Let in-flight passes finish their current transaction before closing the pool.
       await Promise.allSettled([deposits.processPending(), outbox.process()]);
