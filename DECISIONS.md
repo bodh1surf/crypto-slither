@@ -279,3 +279,13 @@ Replays are NDJSON files in `REPLAY_DIR`, one per arena per UTC hour, deleted af
   - The skin's wire id travels in keyframes.
   - **Prices are placeholders** ($0.99–$2.99 in `packages/shared/src/cosmetics.ts`). The owner sets the real prices.
 - **Feature flags:** they are re-checked on every (re)connect, so a server restart can't leave a stale flag.
+
+## 2026-11-26: Owner payouts and mainnet guard
+
+- **Owner payouts (`FLAG_OWNER_DRAWS`):**
+  - Once a day, house revenue (rake, expired gold and cosmetics) not yet paid out is sent as SOL to `OWNER_PAYOUT_ADDRESS`, through the chain outbox.
+  - A payout is capped so reserves stay at or above 1.05× everything owed to players (`OWNER_DRAW_RESERVE_BPS`).
+  - Only one payout is in flight at a time, conversion uses a fresh price only, the minimum payout is $10, and the house pays the network fee.
+  - A payout that fails for good is reversed.
+- **Owner-requested address:** the payout address is set in the owner's local `.env` only (it's not secret, but it's configuration, not code).
+- **Mainnet guard:** the server refuses `FLAG_MAINNET` unless `COMPANY_NAME` and `COMPANY_ADDRESS` are set. Real-money play shows a named operator and address, as the spec's trust surface requires.

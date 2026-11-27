@@ -27,6 +27,10 @@ export const L = {
   rake: 'revenue:rake:USD',
   expiredGold: 'revenue:expired_gold:USD',
   cosmetics: 'revenue:cosmetics:USD',
+  /** Revenue distributed to the owner (debit-normal: grows as payouts are made). */
+  ownerDraws: 'equity:owner_draws:USD',
+  /** SOL promised to the owner while a payout is in flight (counted against reserves). */
+  ownerDrawPending: 'liability:owner_draw_pending:SOL',
   inPlay: 'liability:in_play:USD',
   /** SOL owed to players whose withdrawal is queued or in flight. */
   withdrawalsPending: 'liability:withdrawals_pending:SOL',
@@ -44,6 +48,8 @@ const SYSTEM_ACCOUNTS: [string, LedgerKind, Currency][] = [
   [L.rake, 'revenue', 'USD'],
   [L.expiredGold, 'revenue', 'USD'],
   [L.cosmetics, 'revenue', 'USD'],
+  [L.ownerDraws, 'equity', 'USD'],
+  [L.ownerDrawPending, 'liability', 'SOL'],
   [L.inPlay, 'liability', 'USD'],
   [L.withdrawalsPending, 'liability', 'SOL'],
 ];

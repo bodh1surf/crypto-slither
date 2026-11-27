@@ -48,6 +48,13 @@ export function custodyPostings(row: TransferRow, fee: bigint): PostingInput[] {
         ...feeLegs,
         { code: L.hot, currency: 'SOL', amount: -(amt + fee) },
       ];
+    case 'owner_draw':
+      // The house pays the network fee on its own payouts.
+      return [
+        { code: L.ownerDrawPending, currency: 'SOL', amount: amt },
+        ...feeLegs,
+        { code: L.hot, currency: 'SOL', amount: -(amt + fee) },
+      ];
     case 'withdrawal': {
       // The player bore the estimated fee (sent = reserved - estimate). Any
       // difference between estimated and actual fee is a house expense (or saving).

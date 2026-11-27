@@ -23,7 +23,7 @@ import { postEntry, type PostingInput } from '../ledger/ledger.js';
 import type { Logger } from '../logger.js';
 import type { Chain } from './chain.js';
 
-export type TransferKind = 'sweep_to_hot' | 'hot_to_cold' | 'withdrawal';
+export type TransferKind = 'sweep_to_hot' | 'hot_to_cold' | 'withdrawal' | 'owner_draw';
 
 export interface TransferRow {
   id: bigint;
@@ -151,7 +151,7 @@ export class ChainOutbox {
       await this.markFailed(row, 'max attempts reached');
       return;
     }
-    if (row.kind === 'withdrawal') {
+    if (row.kind === 'withdrawal' || row.kind === 'owner_draw') {
       // Do not sign what the hot wallet cannot pay: wait (and alert) for a top-up from cold.
       const bal = await this.d.chain.getBalance(row.from_address);
       if (bal < row.amount_lamports + this.d.chain.transferFee()) {

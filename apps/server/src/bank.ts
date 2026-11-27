@@ -24,7 +24,8 @@ import { Custody, custodyPostings } from './solana/custody.js';
 import { DepositService, HeliusRegistrar, noRegistrar } from './solana/deposits.js';
 import { initKeystoreFile, loadKeystoreFile, type KeyStore } from './solana/keystore.js';
 import { ChainOutbox } from './solana/outbox.js';
-import { WithdrawalService } from './solana/withdrawals.js';
+import { WithdrawalService, isValidDestination } from './solana/withdrawals.js';
+import { OwnerPayouts } from './solana/ownerPayouts.js';
 import { LedgerTreasury, type Treasury } from './game/treasury.js';
 import { L, balanceOf } from './ledger/ledger.js';
 import type { AlertSink } from './alerts.js';
@@ -126,6 +127,24 @@ export async function startBank(
   });
 
   const hot = keystore.hotKeypair();
+  let ownerPayouts: OwnerPayouts | null = null;
+  if (config.FLAG_OWNER_DRAWS && config.OWNER_PAYOUT_ADDRESS) {
+    if (!isValidDestination(config.OWNER_PAYOUT_ADDRESS)) {
+      throw new Error('OWNER_PAYOUT_ADDRESS is not a valid Solana wallet address');
+    }
+    ownerPayouts = new OwnerPayouts({
+      db,
+      price,
+      log,
+      cfg: {
+        address: config.OWNER_PAYOUT_ADDRESS,
+        hotAddress: hot.publicKey.toBase58(),
+        minCents: config.OWNER_DRAW_MIN_CENTS,
+        reserveBps: config.OWNER_DRAW_RESERVE_BPS,
+      },
+    });
+    log.info({ to: config.OWNER_PAYOUT_ADDRESS }, 'owner payouts enabled');
+  }
   const withdrawals = new WithdrawalService({
     db,
     chain,
@@ -145,7 +164,10 @@ export async function startBank(
     alerts,
     log,
     settlementPostings: custodyPostings,
-    onFailed: (row) => withdrawals.onTransferFailed(row),
+    onFailed: async (row) => {
+      await withdrawals.onTransferFailed(row);
+      await ownerPayouts?.onTransferFailed(row);
+    },
     signerFor: async (address) => {
       if (address === hot.publicKey.toBase58()) return hot;
       const r = await db.query<{ derivation_index: number }>(
@@ -189,6 +211,20 @@ export async function startBank(
   await treasury.recover();
 
   const timers = [
+    ...(ownerPayouts
+      ? [
+          setInterval(
+            () =>
+              void ownerPayouts
+                ?.run()
+                .then((r) =>
+                  log.info({ result: r.drawn ? 'queued' : r.reason }, 'owner payout pass'),
+                )
+                .catch((e: unknown) => log.error({ err: e }, 'owner payout loop')),
+            config.OWNER_DRAW_INTERVAL_MS,
+          ),
+        ]
+      : []),
     setInterval(
       () =>
         void deposits

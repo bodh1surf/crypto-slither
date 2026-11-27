@@ -4,6 +4,9 @@
  */
 import { z } from 'zod';
 
+const COMPANY_NAME_UNSET_DEFAULT = 'Company name not configured';
+const COMPANY_ADDRESS_UNSET_DEFAULT = 'Registered address not configured';
+
 const bool = z.enum(['true', 'false', '1', '0']).transform((v) => v === 'true' || v === '1');
 
 const schema = z.object({
@@ -73,6 +76,14 @@ const schema = z.object({
   MONEY_JOURNAL_DIR: z.string().default('./data/journal'),
   ARENA_STATE_DIR: z.string().default('./data/arena-state'),
 
+  // ---- Owner payouts (FLAG_OWNER_DRAWS) ----
+  /** Public address that receives house revenue (rake, expired gold, cosmetics). */
+  OWNER_PAYOUT_ADDRESS: z.string().optional(),
+  OWNER_DRAW_INTERVAL_MS: z.coerce.number().int().min(60_000).default(86_400_000),
+  OWNER_DRAW_MIN_CENTS: z.coerce.bigint().default(1000n),
+  /** Reserves must stay at least this share of liabilities after a payout (10500 = 1.05). */
+  OWNER_DRAW_RESERVE_BPS: z.coerce.bigint().min(10000n).default(10500n),
+
   // ---- Price ----
   PRICE_SOURCE: z.enum(['hermes', 'fixed']).default('hermes'),
   PYTH_HERMES_URL: z.string().url().default('https://hermes.pyth.network'),
@@ -87,8 +98,8 @@ const schema = z.object({
   PRICE_POLL_MS: z.coerce.number().int().min(1000).default(5_000),
 
   // ---- Trust surface ----
-  COMPANY_NAME: z.string().default('Company name not configured'),
-  COMPANY_ADDRESS: z.string().default('Registered address not configured'),
+  COMPANY_NAME: z.string().default(COMPANY_NAME_UNSET_DEFAULT),
+  COMPANY_ADDRESS: z.string().default(COMPANY_ADDRESS_UNSET_DEFAULT),
 
   /** Grace period for graceful shutdown before forced exit. */
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1000).default(15000),
@@ -105,6 +116,7 @@ const schema = z.object({
   FLAG_RESPONSIBLE_LIMITS: bool.default(false),
   FLAG_BATTLE_ROYALE: bool.default(false),
   FLAG_PARTIAL_CASHOUT: bool.default(false),
+  FLAG_OWNER_DRAWS: bool.default(false),
   PRACTICE_MAX_SESSIONS: z.coerce.number().int().min(0).default(20),
   PRACTICE_BOTS: z.coerce.number().int().min(1).max(60).default(15),
   /** 0..1. Tune until practice and paid cashout rates are within 10 percentage points. */
@@ -114,8 +126,21 @@ const schema = z.object({
 export type Config = z.infer<typeof schema>;
 
 /** Cross-field rules that zod field validators cannot express. */
+const COMPANY_NAME_UNSET = COMPANY_NAME_UNSET_DEFAULT;
+const COMPANY_ADDRESS_UNSET = COMPANY_ADDRESS_UNSET_DEFAULT;
+
 function crossCheck(c: Config): string[] {
   const errs: string[] = [];
+  // Real-money play requires a named operator and address in the footer and Terms.
+  if (
+    c.FLAG_MAINNET &&
+    (c.COMPANY_NAME === COMPANY_NAME_UNSET || c.COMPANY_ADDRESS === COMPANY_ADDRESS_UNSET)
+  ) {
+    errs.push('FLAG_MAINNET requires COMPANY_NAME and COMPANY_ADDRESS');
+  }
+  if (c.FLAG_OWNER_DRAWS && !c.OWNER_PAYOUT_ADDRESS) {
+    errs.push('FLAG_OWNER_DRAWS requires OWNER_PAYOUT_ADDRESS');
+  }
   if (c.SOLANA_CLUSTER === 'mainnet' && !c.FLAG_MAINNET)
     errs.push('SOLANA_CLUSTER=mainnet requires FLAG_MAINNET=true');
   if (c.FLAG_MAINNET && c.PRICE_SOURCE === 'fixed')
