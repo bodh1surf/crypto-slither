@@ -1,10 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  BIN,
   CASHOUT_TICKS,
   Chance,
+  MINIMAP_DELAY_TICKS,
   SKINS,
   WALL_CONTRACT_TICKS,
+  createBody,
+  decodeMinimap,
   type ServerControl,
 } from '@arena/shared';
 import { buySkin, equipSkin, equippedSkin, ownedSkins } from '../src/auth/cosmetics.js';
@@ -22,9 +26,16 @@ import {
 } from '../src/ledger/ledger.js';
 import { SessionManager, type Connection } from '../src/net/sessions.js';
 import { freshDb } from './db-helpers.js';
-import { FakeConn, assertConserved, silentLog } from './helpers.js';
+import { FakeConn, assertConserved, joinPlayer, makeArena, silentLog } from './helpers.js';
 
-class MapConn extends FakeConn {}
+/** A connection that also records minimap frames. */
+class MapConn extends FakeConn {
+  minimaps: Uint8Array[] = [];
+  override sendBinary(d: Uint8Array): void {
+    if (d[0] === BIN.minimap) this.minimaps.push(d);
+    else super.sendBinary(d);
+  }
+}
 
 describe('practice wall', () => {
   it('contracts 12% slower than the paid wall (within the 10–15% band)', () => {
@@ -114,6 +125,7 @@ describe('practice routing', () => {
     // Snapshots come from the practice arena (bots visible), never from the main arena.
     expect(main.snakes.size).toBe(0);
     expect(a.conn.snaps.at(-1)?.snakes.length).toBeGreaterThan(1);
+    expect(a.conn.minimaps.length).toBeGreaterThan(0); // practice has the minimap too
     expect(router.stats()['practiceSessions']).toBe(1);
   });
 
@@ -131,6 +143,31 @@ describe('practice routing', () => {
     b.player.conn = null as unknown as Connection | null;
     router.tick();
     expect(router.stats()['practiceSessions']).toBe(0);
+  });
+});
+
+describe('minimap', () => {
+  it('is delayed by 2.5 s, carries a crown on the highest value, and sends no numbers', () => {
+    const { arena, sessions } = makeArena(5);
+    const conn = new MapConn();
+    const { player } = sessions.attach(conn, 'v', undefined);
+    arena.join(player, false);
+    const others = [joinPlayer(arena, sessions, 'a'), joinPlayer(arena, sessions, 'b')];
+    const sa = arena.spawn(others[0]!.player);
+    const sb = arena.spawn(others[1]!.player);
+    sa.value = 900n as typeof sa.value; // richest
+    sb.value = 100n as typeof sb.value;
+    sa.protectedUntil = sb.protectedUntil = Number.MAX_SAFE_INTEGER;
+    sa.motion.points = createBody(300, 0, Math.PI / 2, 100);
+    sb.motion.points = createBody(-300, 0, -Math.PI / 2, 100);
+    for (let i = 0; i < MINIMAP_DELAY_TICKS - 1; i++) arena.tick();
+    expect(conn.minimaps).toHaveLength(0); // nothing until the delay has passed
+    for (let i = 0; i < 40; i++) arena.tick();
+    expect(conn.minimaps.length).toBeGreaterThan(0);
+    const f = decodeMinimap(conn.minimaps.at(-1)!);
+    expect(f?.dots.length).toBe(4);
+    expect(f?.crown).toBe(0);
+    expect(conn.minimaps.at(-1)!.byteLength).toBe(9 + 4); // header + 2 dots: no values on the wire
   });
 });
 

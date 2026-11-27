@@ -349,3 +349,7 @@ A review of the money code before merging found five issues. Each fix has a test
   - **State file is durable.** Arena state is written to a temp file, fsynced, renamed over the old one, and the directory fsynced (a no-op on Windows). An unreadable file is renamed to `.corrupt-<time>` and the arena boots without it, with an alert; its value stays in the in-play balance for human review.
   - **Sub-minimum deposits are owed.** The unclaimed deposits account is now a liability (`liability:unclaimed_deposits:SOL`, renamed by migration 007), so reserves and owner-payout headroom count it as owed.
   - **Withdrawals settle against their own reserve.** Each withdrawal's transfer stores what it reserved in withdrawals pending (`reserved_lamports`, backfilled by migration 007), and settlement clears exactly that, so a changed fee estimate never strands lamports.
+
+## Minimap restored (2026-11-27)
+
+The parity pass removed the minimap, but the competitor has one, practice included, so it is back. It works as before: top-left, drawn from a server frame delayed 2.5 s, heads only (no values on the wire), and a crown on the snake carrying the most. It collapses to a button on touch screens. It now shows in the practice arena too.

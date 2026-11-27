@@ -43,6 +43,8 @@ import {
   encodeSnakeRecord,
   KEYFRAME_EVERY_TICKS,
   ORB_SNAPSHOT_EVERY,
+  MINIMAP_DELAY_TICKS,
+  encodeMinimap,
   maxMassForValue,
   splitExact,
   stepSnake,
@@ -565,6 +567,45 @@ export class Arena implements GameHost {
     return this.players.size;
   }
 
+  // ------------------------------------------------------------- minimap
+
+  private readonly minimapFrames: { tick: number; bytes: Uint8Array }[] = [];
+
+  /**
+   * Record a frame every 10 ticks; broadcast the one MINIMAP_DELAY_TICKS old once a second.
+   * Heads only, with a crown on the highest carried value: never values, never live positions.
+   */
+  private minimap(): void {
+    if (this.tickNo % 10 === 0) {
+      const heads: number[] = [];
+      let crown = -1;
+      let best = 0n;
+      let i = 0;
+      for (const s of this.snakes.values()) {
+        heads.push(s.motion.points[0] as number, s.motion.points[1] as number);
+        if (s.value > best) {
+          best = s.value;
+          crown = i;
+        }
+        i++;
+      }
+      this.minimapFrames.push({
+        tick: this.tickNo,
+        bytes: encodeMinimap(this.wall.radius, heads, crown),
+      });
+      while (
+        this.minimapFrames.length > 0 &&
+        (this.minimapFrames[0] as { tick: number }).tick < this.tickNo - MINIMAP_DELAY_TICKS - 20
+      ) {
+        this.minimapFrames.shift();
+      }
+    }
+    if (this.tickNo % 20 !== 0) return;
+    const frame = this.minimapFrames.find((f) => f.tick >= this.tickNo - MINIMAP_DELAY_TICKS);
+    if (!frame || frame.tick > this.tickNo - MINIMAP_DELAY_TICKS + 10) return; // not delayed enough yet
+    for (const p of this.players) p.conn?.sendBinary(frame.bytes);
+  }
+
   /** End a practice arena silently (play value only; nothing to refund). */
   dispose(): void {
     this.frozen = true;
@@ -746,6 +787,7 @@ export class Arena implements GameHost {
     if (this.tickInputs.length > 0)
       this.replay.write({ k: 'in', tick: this.tickNo, i: this.tickInputs });
     this.sendSnapshots();
+    this.minimap();
     this.lastTickCost = performance.now() - t0;
   }
 

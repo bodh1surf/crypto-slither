@@ -4,7 +4,10 @@
  */
 import {
   PROTOCOL_VERSION,
+  BIN,
+  decodeMinimap,
   decodeSnapshot,
+  type MinimapFrame,
   encodeInput,
   type ClientControl,
   type InputMsg,
@@ -15,6 +18,7 @@ import {
 export interface NetHandlers {
   onControl(m: ServerControl): void;
   onSnapshot(s: Snapshot, recvAt: number): void;
+  onMinimap?(f: MinimapFrame): void;
   onClose(code: number): void;
   onOpen(): void;
 }
@@ -53,6 +57,11 @@ export class Net {
           this.h.onControl(m);
         } else {
           const bytes = new Uint8Array(ev.data);
+          if (bytes[0] === BIN.minimap) {
+            const f = decodeMinimap(bytes);
+            if (f) this.h.onMinimap?.(f);
+            return;
+          }
           const s = decodeSnapshot(bytes);
           if (s) this.h.onSnapshot(s, performance.now());
         }

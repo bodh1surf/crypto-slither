@@ -8,6 +8,7 @@ import { PROTOCOL_VERSION } from './constants.js';
 export const BIN = {
   input: 1,
   snapshot: 2,
+  minimap: 3,
 } as const;
 
 // ---------------------------------------------------------------- Input (C2S)
@@ -412,6 +413,50 @@ export function decodeHeaderAndSnake(
     o += len;
   }
   return { header, snake: null };
+}
+
+// -------------------------------------------------------------- Minimap (S2C)
+// Delayed overview: wall radius and every head, quantised to int8 relative to
+// the radius. The crown marks the highest carried value; no values are sent.
+
+export interface MinimapFrame {
+  wallRadius: number;
+  /** Flat x,y pairs in [-1, 1] of the wall radius. */
+  dots: Float32Array;
+  /** Index into dots (pair index) of the crowned snake, or -1. */
+  crown: number;
+}
+
+export function encodeMinimap(
+  wallRadius: number,
+  heads: ArrayLike<number>,
+  crown: number,
+): Uint8Array {
+  const n = Math.min(0xfffe, heads.length >> 1);
+  const out = new Uint8Array(1 + 4 + 2 + 2 + n * 2);
+  const dv = new DataView(out.buffer);
+  dv.setUint8(0, BIN.minimap);
+  dv.setFloat32(1, wallRadius, true);
+  dv.setUint16(5, n, true);
+  dv.setUint16(7, crown >= 0 && crown < n ? crown : 0xffff, true);
+  const q = (v: number): number =>
+    Math.max(-127, Math.min(127, Math.round((v / wallRadius) * 127)));
+  for (let i = 0; i < n; i++) {
+    dv.setInt8(9 + i * 2, q(heads[i * 2] as number));
+    dv.setInt8(10 + i * 2, q(heads[i * 2 + 1] as number));
+  }
+  return out;
+}
+
+export function decodeMinimap(bytes: Uint8Array): MinimapFrame | null {
+  if (bytes.byteLength < 9 || bytes[0] !== BIN.minimap) return null;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const n = dv.getUint16(5, true);
+  if (bytes.byteLength < 9 + n * 2) return null;
+  const c = dv.getUint16(7, true);
+  const dots = new Float32Array(n * 2);
+  for (let i = 0; i < n * 2; i++) dots[i] = dv.getInt8(9 + i) / 127;
+  return { wallRadius: dv.getFloat32(1, true), dots, crown: c === 0xffff ? -1 : c };
 }
 
 // ----------------------------------------------------------- Control (JSON)

@@ -125,6 +125,7 @@ export const en = {
   // ---- Practice ----
   practiceButton: 'Practice (free, bots)',
   leavePractice: 'Leave practice',
+  minimapToggle: 'Show or hide the minimap',
   practiceBanner: 'Practice arena: bots only, nothing is paid.',
   depositCta: 'Play for real: deposit',
   boost: 'BOOST',

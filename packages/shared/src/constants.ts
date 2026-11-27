@@ -95,6 +95,8 @@ export const ORB_SNAPSHOT_EVERY = 3;
 export const INTERP_DELAY_MS = 100;
 /** Server keeps at most this many queued inputs per player; extras are dropped. */
 export const MAX_INPUT_QUEUE = 8;
+/** Minimap data is delayed by this many ticks, so it never shows live positions. */
+export const MINIMAP_DELAY_TICKS = ticksFromSeconds(2.5);
 
 // ---- Play value (phases 1-3 only; replaced by real stakes in phase 5) ----
 export const PLAY_VALUE_CENTS = 100n;
