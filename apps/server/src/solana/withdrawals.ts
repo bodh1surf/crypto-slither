@@ -167,6 +167,7 @@ export class WithdrawalService {
           from: this.d.hotAddress,
           to: input.toAddress,
           lamports: sent,
+          reservedLamports: total,
         });
         const transfer = await t.query<{ id: bigint }>(
           'SELECT id FROM chain_transfers WHERE idempotency_key = $1',

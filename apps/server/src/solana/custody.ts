@@ -65,12 +65,12 @@ export function custodyPostings(row: TransferRow, fee: bigint, failed = false): 
     case 'withdrawal': {
       // The player bore the estimated fee (sent = reserved - estimate). Any
       // difference between estimated and actual fee is a house expense (or saving).
-      const reserved = amt + BASE_FEE_LAMPORTS;
+      const reserved = row.reserved_lamports ?? amt + BASE_FEE_LAMPORTS;
       const legs: PostingInput[] = [
         { code: L.withdrawalsPending, currency: 'SOL', amount: reserved },
         { code: L.hot, currency: 'SOL', amount: -(amt + fee) },
       ];
-      const diff = fee - BASE_FEE_LAMPORTS;
+      const diff = fee - (reserved - amt);
       if (diff !== 0n) legs.push({ code: L.networkFees, currency: 'SOL', amount: diff });
       return legs;
     }

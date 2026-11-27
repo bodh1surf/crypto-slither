@@ -29,7 +29,7 @@ import { OwnerPayouts } from './solana/ownerPayouts.js';
 import { Leaderboard, recordLife } from './auth/progress.js';
 import { googleExchanger, type GoogleExchanger } from './auth/google.js';
 import { TIERS, type LifeSummary } from '@arena/shared';
-import { LedgerTreasury, type Treasury } from './game/treasury.js';
+import { LedgerTreasury, alertUnposted, type Treasury } from './game/treasury.js';
 import { L, balanceOf } from './ledger/ledger.js';
 import type { AlertSink } from './alerts.js';
 import { join } from 'node:path';
@@ -319,6 +319,7 @@ export async function startBank(
       let strikes = 0;
       timers.push(
         setInterval(() => {
+          alertUnposted(treasuries, alerts, 60_000);
           void (async () => {
             if (arenas.some((a) => a.pendingEntryCount() > 0)) return;
             const book = -(await balanceOf(db, L.inPlay));

@@ -8,6 +8,7 @@ import {
   balanceOf,
   ensurePlayerAccount,
   playerBalanceCents,
+  reservesSnapshot,
   trialBalance,
 } from '../src/ledger/ledger.js';
 import { FixedPriceSource, PriceFeed, pythToMicroUsd } from '../src/price/price.js';
@@ -158,10 +159,13 @@ describe('deposits', () => {
     const a = await newAccount();
     const { address } = await deposits.getOrCreateAddress(a);
     const before = await balanceOf(db, L.unclaimedDeposits);
+    const owedBefore = (await reservesSnapshot(db)).liabilitiesLamports;
     const sig = chain.deposit(address, MIN - 1n);
     await deposits.processSignature(sig);
     expect(await playerBalanceCents(db, a)).toBe(0n);
     expect(await balanceOf(db, L.unclaimedDeposits)).toBe(before - (MIN - 1n));
+    // Refundable on request, so reserves count it as owed, not as house money.
+    expect((await reservesSnapshot(db)).liabilitiesLamports).toBe(owedBefore + (MIN - 1n));
     expect(alerts.raised.some((x) => x.kind === 'below_minimum_deposit')).toBe(true);
   });
 

@@ -16,8 +16,17 @@
  * Value that moved only inside the arena between the snapshot and the crash
  * (deaths, pickups) is caught by the book-vs-game reconciliation alert.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  writeSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { Arena } from './arena.js';
 import type { JournaledEvent, Treasury } from './treasury.js';
 
@@ -62,18 +71,42 @@ export class ArenaStateStore {
               valueCents: s.value.toString(),
             })),
     };
+    // Durable replace: write and fsync the temp file, rename it over the old one, then
+    // fsync the directory so the rename itself survives a power cut.
     const tmp = `${this.path}.tmp`;
-    writeFileSync(tmp, JSON.stringify(state));
+    const fd = openSync(tmp, 'w');
+    try {
+      writeSync(fd, JSON.stringify(state));
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(tmp, this.path);
+    syncDir(dirname(this.path));
   }
 
   /**
    * Restore gold and, after a crash, refund the snakes from the last snapshot.
    * Call after `treasury.recover()`, so the previous process's journal is known.
    */
-  restore(arena: Arena, treasury: Treasury): { orbsCents: bigint; crashRefunds: number } {
+  restore(
+    arena: Arena,
+    treasury: Treasury,
+  ): { orbsCents: bigint; crashRefunds: number; corruptFile?: string } {
     if (!existsSync(this.path)) return { orbsCents: 0n, crashRefunds: 0 };
-    const s = JSON.parse(readFileSync(this.path, 'utf8')) as ArenaStateFile;
+    let s: ArenaStateFile;
+    try {
+      s = JSON.parse(readFileSync(this.path, 'utf8')) as ArenaStateFile;
+      if (!Array.isArray(s.orbs) || !Array.isArray(s.snakes)) throw new Error('bad shape');
+    } catch {
+      // Unreadable (e.g. a power cut mid-write on an older build): keep it for humans, boot
+      // without it. The value it held stays in the ledger's in-play balance, so the
+      // reconciliation alert flags it; the caller alerts too.
+      const corruptFile = `${this.path}.corrupt-${Date.now()}`;
+      renameSync(this.path, corruptFile);
+      this.save(arena, true);
+      return { orbsCents: 0n, crashRefunds: 0, corruptFile };
+    }
     const later = s.clean ? [] : eventsAfter(s, treasury.previous());
     const expired = new Set<number>();
     const paid = new Map<number, bigint>();
@@ -108,6 +141,19 @@ export class ArenaStateStore {
     }
     this.save(arena, true);
     return { orbsCents, crashRefunds };
+  }
+}
+
+/** fsync a directory so a rename in it is durable. Not supported on Windows (no-op there). */
+function syncDir(dir: string): void {
+  let fd: number | null = null;
+  try {
+    fd = openSync(dir, 'r');
+    fsyncSync(fd);
+  } catch {
+    // Windows cannot open or fsync a directory; NTFS journals the rename itself.
+  } finally {
+    if (fd !== null) closeSync(fd);
   }
 }
 

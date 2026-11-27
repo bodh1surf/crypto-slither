@@ -28,6 +28,7 @@ import type { EntryRejectReason, UsdCents } from '@arena/shared';
 import { acceptedTermsVersion } from '../auth/accounts.js';
 import { tx, type Db } from '../db/db.js';
 import { L, playerBalanceCents, postEntry, type PostingInput } from '../ledger/ledger.js';
+import type { AlertSink } from '../alerts.js';
 import type { Logger } from '../logger.js';
 
 export type SettlementEvent =
@@ -85,6 +86,25 @@ export interface Treasury {
   position(): { run: string; seq: number };
   /** Events replayed at boot from the previous process's journal. */
   previous(): readonly JournaledEvent[];
+  /** How long the oldest journaled-but-unposted event has waited, or null if none. */
+  oldestPendingMs(): number | null;
+}
+
+/**
+ * Alert on settlements stuck in a treasury queue. The in-play reconciliation counts
+ * queued value on the game side, so it cannot see a queue that never drains.
+ */
+export function alertUnposted(
+  treasuries: Iterable<[string, Treasury]>,
+  alerts: AlertSink,
+  maxAgeMs: number,
+): void {
+  for (const [id, t] of treasuries) {
+    const age = t.oldestPendingMs();
+    if (age !== null && age > maxAgeMs) {
+      alerts.raise('settlement_unposted', id, { ageMs: age, pendingCents: t.pendingTotal() });
+    }
+  }
 }
 
 /** Play-value arenas (no database): stakes are free, nothing is posted. */
@@ -95,6 +115,7 @@ export const playTreasury: Treasury = {
   flush: () => Promise.resolve(),
   position: () => ({ run: 'play', seq: 0 }),
   previous: () => [],
+  oldestPendingMs: () => null,
 };
 
 export function settlementPostings(ev: SettlementEvent): PostingInput[] {
@@ -134,6 +155,8 @@ function eventAmount(ev: SettlementEvent): bigint {
 
 export class LedgerTreasury implements Treasury {
   private readonly queue: SettlementEvent[] = [];
+  /** When each queued event was journaled (parallel to `queue`). */
+  private readonly queuedAt: number[] = [];
   private fd: number;
   private draining: Promise<void> | null = null;
   private retryTimer: NodeJS.Timeout | null = null;
@@ -146,6 +169,7 @@ export class LedgerTreasury implements Treasury {
     private readonly journalPath: string,
     private readonly termsVersion: number,
     private readonly log: Logger,
+    private readonly now: () => number = Date.now,
   ) {
     mkdirSync(dirname(journalPath), { recursive: true });
     this.fd = openSync(journalPath, 'a');
@@ -209,6 +233,7 @@ export class LedgerTreasury implements Treasury {
     writeSync(this.fd, `${JSON.stringify(ev)}\n`);
     fsyncSync(this.fd);
     this.queue.push(ev);
+    this.queuedAt.push(this.now());
     this.log.info(
       {
         correlationId: ev.correlationId,
@@ -233,6 +258,11 @@ export class LedgerTreasury implements Treasury {
     return this.replayed;
   }
 
+  oldestPendingMs(): number | null {
+    const at = this.queuedAt[0];
+    return at === undefined ? null : this.now() - at;
+  }
+
   private async post(ev: SettlementEvent): Promise<void> {
     await tx(this.db, (t) =>
       postEntry(t, {
@@ -254,6 +284,7 @@ export class LedgerTreasury implements Treasury {
           try {
             await this.post(ev);
             this.queue.shift();
+            this.queuedAt.shift();
             this.log.info({ correlationId: ev.correlationId, key: ev.key }, 'settlement posted');
           } catch (err) {
             this.log.error(

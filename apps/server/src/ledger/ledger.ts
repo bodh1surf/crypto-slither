@@ -22,8 +22,8 @@ export const L = {
   fxSol: 'equity:fx:SOL',
   fxUsd: 'equity:fx:USD',
   networkFees: 'expense:network_fees:SOL',
-  /** SOL received below the minimum deposit: held, not credited, refundable on request. */
-  unclaimedDeposits: 'equity:unclaimed_deposits:SOL',
+  /** SOL received below the minimum deposit: held, not credited, owed back on request. */
+  unclaimedDeposits: 'liability:unclaimed_deposits:SOL',
   rake: 'revenue:rake:USD',
   expiredGold: 'revenue:expired_gold:USD',
   cosmetics: 'revenue:cosmetics:USD',
@@ -44,7 +44,7 @@ const SYSTEM_ACCOUNTS: [string, LedgerKind, Currency][] = [
   [L.fxSol, 'equity', 'SOL'],
   [L.fxUsd, 'equity', 'USD'],
   [L.networkFees, 'expense', 'SOL'],
-  [L.unclaimedDeposits, 'equity', 'SOL'],
+  [L.unclaimedDeposits, 'liability', 'SOL'],
   [L.rake, 'revenue', 'USD'],
   [L.expiredGold, 'revenue', 'USD'],
   [L.cosmetics, 'revenue', 'USD'],
@@ -162,7 +162,7 @@ export interface ReservesSnapshot {
   cashLamports: bigint;
   /** Total owed to players (balances plus value currently in play), in cents. */
   liabilitiesCents: bigint;
-  /** SOL owed for queued or in-flight withdrawals. */
+  /** SOL owed: queued or in-flight withdrawals and owner payouts, and unclaimed deposits. */
   liabilitiesLamports: bigint;
 }
 

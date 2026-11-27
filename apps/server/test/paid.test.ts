@@ -4,7 +4,7 @@
  * server-fault refunds, journal replay, withdrawals, and the 10-cycle
  * deposit -> play -> cashout -> withdraw acceptance run.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
@@ -22,7 +22,7 @@ import { LogAlertSink } from '../src/alerts.js';
 import { tx, type Db } from '../src/db/db.js';
 import { Arena, type Snake } from '../src/game/arena.js';
 import { ArenaStateStore } from '../src/game/arenaState.js';
-import { LedgerTreasury } from '../src/game/treasury.js';
+import { LedgerTreasury, alertUnposted } from '../src/game/treasury.js';
 import {
   L,
   balanceOf,
@@ -392,6 +392,47 @@ describe('cashout', () => {
     expect(two.arena.audit().inOrbs).toBe(0n);
   });
 
+  it('alerts when a journaled settlement stays unposted', async () => {
+    let now = 1_000_000;
+    const deadDb = { connect: () => Promise.reject(new Error('db down')) } as unknown as Db;
+    const t = new LedgerTreasury(
+      deadDb,
+      join(dir, `${randomUUID()}.ndjson`),
+      1,
+      silentLog,
+      () => now,
+    );
+    const alerts = new LogAlertSink(silentLog, undefined, 0);
+    expect(t.oldestPendingMs()).toBeNull();
+    t.record({
+      kind: 'orb_expired',
+      key: `expired:${randomUUID()}`,
+      correlationId: randomUUID(),
+      amount: '42',
+      tick: 1,
+    });
+    now += 30_000;
+    alertUnposted([['usd1', t]], alerts, 60_000);
+    expect(alerts.raised).toHaveLength(0);
+    now += 31_000;
+    alertUnposted([['usd1', t]], alerts, 60_000);
+    expect(alerts.raised[0]).toMatchObject({ kind: 'settlement_unposted', key: 'usd1' });
+  });
+
+  it('an unreadable state file is kept aside and the arena boots without it', async () => {
+    const stateDir = join(dir, randomUUID());
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, 'usd1.json'), ''); // e.g. truncated by a power cut
+    const one = setup();
+    const r = new ArenaStateStore(stateDir, 'usd1').restore(one.arena, one.treasury);
+    expect(r.crashRefunds).toBe(0);
+    expect(r.corruptFile).toMatch(/usd1\.json\.corrupt-\d+$/);
+    expect(existsSync(r.corruptFile!)).toBe(true);
+    // A fresh, readable clean file replaces it.
+    const again = new ArenaStateStore(stateDir, 'usd1').restore(setup().arena, one.treasury);
+    expect(again.corruptFile).toBeUndefined();
+  });
+
   it('the money journal is replayed on boot, and replays never double-post', async () => {
     const path = join(dir, 'replay.ndjson');
     const a = await newAccount();
@@ -598,6 +639,29 @@ describe('withdrawals', () => {
     chain.mode = 'land';
     expect(await status()).toBe('failed');
     expect(await playerBalanceCents(db, a)).toBe(1500n);
+    expect((await trialBalance(db))['SOL']).toBe(0n);
+  });
+
+  it('settles a withdrawal against what it reserved, even when the fee estimate changes', async () => {
+    const ob = outbox();
+    await ob.process(); // settle anything earlier tests left
+    await ob.process();
+    const pendingBefore = await balanceOf(db, L.withdrawalsPending);
+    const a = await newAccount(1500n);
+    chain.fee = 10_000n; // estimate and actual fee both 10,000 lamports this time
+    try {
+      const r = await svc().request(
+        a,
+        { amountCents: 1500n, toAddress: dest(), clientKey: randomUUID() },
+        '127.0.0.1',
+      );
+      expect(r.ok).toBe(true);
+      await ob.process();
+      await ob.process();
+    } finally {
+      chain.fee = 5000n;
+    }
+    expect(await balanceOf(db, L.withdrawalsPending)).toBe(pendingBefore); // nothing stranded
     expect((await trialBalance(db))['SOL']).toBe(0n);
   });
 

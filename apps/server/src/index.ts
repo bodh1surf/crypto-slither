@@ -86,6 +86,12 @@ async function main(): Promise<void> {
   if (bank) {
     for (const { a, store } of states) {
       const r = store.restore(a, bank.treasuryFor(a.tier.id));
+      if (r.corruptFile) {
+        bank.alerts.raise('book_game_mismatch', `state-file:${a.tier.id}`, {
+          reason: 'arena state file unreadable; booted without it',
+          keptAs: r.corruptFile,
+        });
+      }
       log.info(
         { tier: a.tier.id, orbsCents: r.orbsCents.toString(), crashRefunds: r.crashRefunds },
         'arena state restored',

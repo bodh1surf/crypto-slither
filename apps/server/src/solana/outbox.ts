@@ -38,6 +38,8 @@ export interface TransferRow {
   raw_tx: string | null;
   last_valid_block_height: bigint | null;
   attempts: number;
+  /** Withdrawals: lamports reserved in withdrawals_pending (sent + fee estimate). */
+  reserved_lamports: bigint | null;
 }
 
 export interface EnqueueInput {
@@ -47,6 +49,8 @@ export interface EnqueueInput {
   from: string;
   to: string;
   lamports: bigint;
+  /** Withdrawals: what the request reserved in withdrawals_pending. */
+  reservedLamports?: bigint;
 }
 
 export interface OutboxDeps {
@@ -75,9 +79,18 @@ export class ChainOutbox {
   static async enqueue(t: Tx | Db, e: EnqueueInput): Promise<boolean> {
     if (e.lamports <= 0n) throw new RangeError('transfer amount must be positive');
     const r = await t.query(
-      `INSERT INTO chain_transfers (kind, idempotency_key, correlation_id, from_address, to_address, amount_lamports, status)
-       VALUES ($1, $2, $3, $4, $5, $6, 'pending') ON CONFLICT (idempotency_key) DO NOTHING`,
-      [e.kind, e.idempotencyKey, e.correlationId, e.from, e.to, e.lamports.toString()],
+      `INSERT INTO chain_transfers (kind, idempotency_key, correlation_id, from_address, to_address, amount_lamports,
+                                    reserved_lamports, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending') ON CONFLICT (idempotency_key) DO NOTHING`,
+      [
+        e.kind,
+        e.idempotencyKey,
+        e.correlationId,
+        e.from,
+        e.to,
+        e.lamports.toString(),
+        e.reservedLamports?.toString() ?? null,
+      ],
     );
     return (r.rowCount ?? 0) > 0;
   }
@@ -105,7 +118,7 @@ export class ChainOutbox {
     {
       const open = await this.d.db.query<TransferRow>(
         `SELECT id, kind, idempotency_key, correlation_id, from_address, to_address, amount_lamports, status,
-                signature, raw_tx, last_valid_block_height, attempts
+                signature, raw_tx, last_valid_block_height, attempts, reserved_lamports
            FROM chain_transfers WHERE status IN ('pending', 'signed', 'broadcast', 'confirmed') ORDER BY id LIMIT 100`,
       );
       for (const row of open.rows) {
