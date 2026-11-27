@@ -4,7 +4,6 @@ import {
   SPAWN_LAST_DEATH_EXCLUSION,
   SPAWN_LOOKAHEAD_TICKS_MIN,
   SPAWN_MIN_CLEARANCE,
-  SPAWN_PROTECTION_TICKS,
   SPAWN_WALL_MARGIN_FRACTION,
   WALL_CONTRACT_TICKS,
   WALL_GROW_TICKS,
@@ -149,14 +148,5 @@ describe('spawn', () => {
   it('is deterministic for a given seed', () => {
     const ctx = { wallRadius: R, bodies: [body(0, 0, 0)], lastDeath: null };
     expect(chooseSpawn(ctx, new Rng(77))).toEqual(chooseSpawn(ctx, new Rng(77)));
-  });
-
-  it('a new arena snake is protected for 1.5s', () => {
-    const { arena, sessions } = makeArena(2);
-    const p = joinPlayer(arena, sessions);
-    const sn = arena.spawn(p.player);
-    expect(arena.isProtected(sn)).toBe(true);
-    for (let i = 0; i < SPAWN_PROTECTION_TICKS; i++) arena.tick();
-    expect(arena.isProtected(sn)).toBe(false);
   });
 });

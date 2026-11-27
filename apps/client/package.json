@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "@arena/shared": "workspace:*"
+    "@arena/shared": "workspace:*",
+    "qrcode-generator": "^2.0.4"
   },
   "devDependencies": {
     "vite": "^8.3.8"

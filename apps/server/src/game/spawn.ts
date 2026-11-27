@@ -40,6 +40,20 @@ export interface SpawnContext {
   lastDeath: { x: number; y: number } | null;
   /** Mass the new snake spawns with (for the head-on rule). */
   spawnMass?: number;
+  /**
+   * Bodies with any point within r of (x, y). The arena backs this with its
+   * spatial grid; without it, every body is considered (tests, tiny arenas).
+   */
+  near?: (x: number, y: number, r: number) => readonly BodyRef[];
+}
+
+/** Nothing farther than this can affect any spawn rule (head-on closing distance is the largest). */
+const NEAR_RADIUS = 1400;
+/** Clearance beyond this scores the same; keeps the search local. */
+const CLEARANCE_CAP = 1200;
+
+function nearBodies(ctx: SpawnContext, x: number, y: number): readonly BodyRef[] {
+  return ctx.near ? ctx.near(x, y, NEAR_RADIUS) : ctx.bodies;
 }
 
 export interface SpawnChoice {
@@ -161,20 +175,22 @@ function chooseHeading(
   const inward = Math.atan2(-c.y, -c.x);
   const radial = Math.hypot(c.x, c.y) / ctx.wallRadius;
   const offset = rng.range(0, (Math.PI * 2) / HEADINGS);
+  const local = nearBodies(ctx, c.x, c.y);
+  const localCtx: SpawnContext = { ...ctx, bodies: local };
   let best: number | null = null;
   let bestScore = -Infinity;
   for (let i = 0; i < HEADINGS; i++) {
     const a = offset + (i * Math.PI * 2) / HEADINGS - Math.PI;
-    if (!checkHeading(c.x, c.y, a, castTicks, ctx).ok) continue;
+    if (!checkHeading(c.x, c.y, a, castTicks, localCtx).ok) continue;
     // Prefer open space ahead; bias toward the centre, strongly when tight.
     const ahead = nearestBodyDistance(
       c.x + Math.cos(a) * castTicks * SPEED_PER_TICK * 0.5,
       c.y + Math.sin(a) * castTicks * SPEED_PER_TICK * 0.5,
-      ctx.bodies,
+      local,
     );
     const inwardDot = Math.cos(a - inward); // 1 = straight at the centre
     const bias = (tight ? 600 : 150) * radial;
-    const score = Math.min(ahead, 2000) + inwardDot * bias + rng.next(); // rng breaks exact ties
+    const score = Math.min(ahead, CLEARANCE_CAP) + inwardDot * bias + rng.next(); // rng breaks exact ties
     if (score > bestScore) {
       bestScore = score;
       best = a;
@@ -201,9 +217,10 @@ export function chooseSpawn(ctx: SpawnContext, rng: Rng): SpawnChoice {
       const dy = y - ctx.lastDeath.y;
       if (dx * dx + dy * dy < excl2) continue; // never reuse the player's own death spot
     }
-    const clearance = nearestBodyDistance(x, y, ctx.bodies);
-    let score = clearance < SPAWN_MIN_CLEARANCE ? 0 : Math.min(clearance, 4000);
-    if (score > 0 && inChargeLane(x, y, ctx.bodies)) score *= LANE_PENALTY;
+    const local = nearBodies(ctx, x, y);
+    const clearance = Math.min(nearestBodyDistance(x, y, local), CLEARANCE_CAP * 4);
+    let score = clearance < SPAWN_MIN_CLEARANCE ? 0 : Math.min(clearance, CLEARANCE_CAP);
+    if (score > 0 && inChargeLane(x, y, local)) score *= LANE_PENALTY;
     cands.push({ x, y, clearance, score });
   }
 
@@ -224,7 +241,7 @@ export function chooseSpawn(ctx: SpawnContext, rng: Rng): SpawnChoice {
     const ld = ctx.lastDeath ?? { x: 0, y: 0 };
     const x = -ld.x * 0.5;
     const y = -ld.y * 0.5;
-    best = { x, y, clearance: nearestBodyDistance(x, y, ctx.bodies), score: 0 };
+    best = { x, y, clearance: nearestBodyDistance(x, y, nearBodies(ctx, x, y)), score: 0 };
   }
   const angle =
     best.x === 0 && best.y === 0 ? rng.range(-Math.PI, Math.PI) : Math.atan2(-best.y, -best.x);

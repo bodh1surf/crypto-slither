@@ -10,7 +10,7 @@ import { randomBytes } from 'node:crypto';
 import type { ServerControl } from '@arena/shared';
 
 export interface Connection {
-  sendBinary(data: ArrayBuffer): void;
+  sendBinary(data: Uint8Array): void;
   sendJson(msg: ServerControl): void;
   close(code: number, reason: string): void;
   readonly ip: string;
@@ -29,6 +29,10 @@ export interface InputTelemetry {
 
 export class Player {
   conn: Connection | null;
+  /** Server-side practice bot. Bots never cash out and never appear in paid arenas. */
+  isBot = false;
+  /** Equipped cosmetic skin (wire id). Visual only. */
+  skin = 0;
   /** Tick at which the connection dropped, or null while connected. */
   disconnectedAtTick: number | null = null;
   readonly telemetry: InputTelemetry = {
@@ -82,8 +86,11 @@ export class SessionManager {
     conn: Connection,
     name: string,
     token: string | undefined,
+    /** Authenticated account key. When given, it is the identity and the token is ignored. */
+    accountKey?: string,
   ): { player: Player; resumed: boolean } {
-    const existing = token ? this.byKey.get(token) : undefined;
+    const key = accountKey ?? token;
+    const existing = key ? this.byKey.get(key) : undefined;
     if (existing) {
       if (existing.conn && existing.conn !== conn) {
         existing.conn.sendJson({ t: 'kicked', reason: 'new_session' });
@@ -94,7 +101,7 @@ export class SessionManager {
       existing.disconnectedAtTick = null;
       return { player: existing, resumed: true };
     }
-    const player = new Player(newToken(), name, conn);
+    const player = new Player(accountKey ?? newToken(), name, conn);
     this.byKey.set(player.accountKey, player);
     return { player, resumed: false };
   }

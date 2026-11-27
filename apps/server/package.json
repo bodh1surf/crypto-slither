@@ -11,13 +11,21 @@
   },
   "dependencies": {
     "@arena/shared": "workspace:*",
+    "@fastify/cookie": "^11.1.5",
     "@fastify/rate-limit": "^11.3.0",
     "@fastify/websocket": "^11.3.7",
+    "@node-rs/argon2": "^2.2.2",
+    "@solana/web3.js": "^1.99.0",
+    "bs58": "^6.0.0",
     "fastify": "^5.12.8",
+    "ioredis": "^6.1.0",
+    "pg": "^8.23.1",
     "pino": "^10.4.0",
+    "uWebSockets.js": "github:uNetworking/uWebSockets.js#v20.72.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
     "tsup": "^9.0.0",
     "ws": "^8.23.0"

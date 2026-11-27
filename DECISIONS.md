@@ -112,3 +112,244 @@ Replays are NDJSON files in `REPLAY_DIR`, one per arena per UTC hour, deleted af
   - spawn clearance queries through the body grid instead of scanning every body
   - per-snapshot buffer reuse
   - running the bots on a separate machine from the server
+
+## 2026-11-25: Phase 4 (accounts, ledger, devnet deposits)
+
+- **Acceptance numbering:** the spec's "Phase 4 acceptance" (10 deposit → play → cashout → withdraw cycles) needs cashout and withdrawals, which are phase 5, for the same off-by-one reason as phase 1. The phase 4 gate here is: devnet deposits credited exactly once at finalized, verified end to end by `pnpm devnet:deposit`. The full 10-cycle gate closes phase 5.
+- **Database layer:** plain SQL via `pg`, not kysely. The ledger relies on Postgres features (deferred constraint triggers, append-only triggers, SERIALIZABLE retries) that are clearest as plain SQL. NUMERIC and INT8 are parsed straight to `bigint`.
+- **Ledger currencies:**
+  - The ledger holds both SOL (lamports) and USD (cents), and every entry balances to zero per currency. The database checks this at commit, so it holds even if application checks are bypassed.
+  - A deposit is booked as SOL into custody against `equity:fx:SOL`, and USD owed to the player against `equity:fx:USD`. The house therefore carries the SOL/USD exchange-rate risk on player balances; this is a business risk to watch.
+- **Reserves ratio:** SOL across custody, hot and cold, valued at a fresh price, divided by total USD liabilities. It is `null` when nothing is owed or the price is stale.
+- **Deposits below the minimum:**
+  - The SOL can't be bounced on-chain. It is booked to `equity:unclaimed_deposits:SOL`, not credited, shown to the player as "below minimum, not credited (contact support)", and raises an alert.
+  - Refunds are manual for now.
+- **Stale price:**
+  - On deposit, the credit is queued as `pending_price` and credited automatically once the price is fresh.
+  - On cashout and withdrawal (phase 5), the action is blocked.
+- **Webhook trust:** the webhook payload is only a list of signatures to check. We fetch each transaction ourselves at `finalized` and credit only the balance changes we observe there.
+  - Unfinalized signatures stay in `pending_signatures`, and an alert fires after 1 hour.
+  - This is confirmation polling of known signatures, not chain scanning. Detection is still by webhook, as specified.
+- **Keys:**
+  - One 32-byte master secret, encrypted at rest (scrypt + AES-256-GCM), derives every deposit key and the hot key via HMAC-SHA256.
+  - The keystore is auto-created only on devnet in development. Anywhere else, a missing keystore stops the server from booting.
+  - KMS replaces the file behind the same `KeyStore` interface.
+  - Anyone holding the master secret plus the passphrase controls every deposit address and the hot wallet.
+- **Outbox:**
+  - Signed bytes, signature and last valid block height are stored before broadcast.
+  - After a crash, the same bytes are rebroadcast.
+  - A new signature is created only when the old one is not found AND the block height is past its last valid height (checked twice).
+  - The ledger entry is posted only after finalized confirmation, with idempotency key `chain:<id>`.
+- **Custody:**
+  - Deposit addresses are swept to hot once they hold 0.02 SOL. The address is emptied and pays the 5,000-lamport fee itself.
+  - Hot above 20% of liabilities moves to the configured cold address, bringing hot down to 80% of the cap. With no cold address set, an alert fires instead.
+  - The hot wallet's book balance is checked against the chain every pass.
+- **Price feed:** Pyth Hermes now returns 401 without an API key. Set `PYTH_API_KEY`; until then development uses `PRICE_SOURCE=fixed`, which config refuses on mainnet.
+- **Devnet faucet:** the devnet RPC faucet is closed (HTTP 410). The test payer must be funded once at faucet.solana.com, which requires a person.
+- **Docker:** Docker Desktop would not start on the dev machine. Local Postgres comes from `embedded-postgres` instead (`pnpm dev:db`; tests start their own). CI uses Postgres 17 and Redis 7 service containers. Docker Compose is still provided.
+- **Sessions:**
+  - httpOnly, SameSite=Lax cookies holding a 32-byte token; only its sha256 is stored.
+  - State-changing requests must come from an allowed origin once `CORS_ORIGINS` is set (required in production).
+  - The Vite dev server proxies `/api` and `/ws`, so development is same-origin.
+- **Identity:**
+  - A signed-in player's game identity is `acct:<id>` from the session cookie. The guest token is ignored, so "one session per account" holds across devices.
+  - Guests can still play the free arena.
+- **Rate limits:** Redis-backed (an atomic Lua token bucket) when `REDIS_URL` is set, otherwise in-memory. If Redis is down they fail open and log a warning: they are a safety control, not authorization.
+- **Terms:**
+  - The Terms are a versioned markdown file. The text is hashed after the company name and address are filled in. Editing a published version without bumping the version number stops the server from booting.
+  - v1 is marked DRAFT FOR LEGAL REVIEW.
+- **Fee disclosure:** all four places from spec §13 are now present: Terms §5, a collapsed FAQ item near the bottom, the final how-to-play step, and the grey line under the deposit button.
+
+## 2026-11-25: Phase 5 (cashout, rake, withdrawals): owner decisions
+
+- **Server fault:** a fault mid-game credits the player everything the snake carried, with no fee. This resolves the OPEN item above.
+- **Minimum cashout:** a cashout below $0.50 gross is blocked. A partial cashout that would leave $0.01–$0.49 on the snake cashes out everything instead. The house only ever absorbs sub-cent rounding, never a live player's remainder.
+- **Partial cashout:** built and tested, but behind `FLAG_PARTIAL_CASHOUT` (default off). When on, Shift+Q or Shift-click asks for an amount, the banked part is paid less rake, and the rest stays on the snake with a smaller size cap.
+
+## 2026-11-25: Phase 5 interpretations
+
+- **Stale price:** the user's rule "block cashouts on a stale price" exists to prevent conversion at a stale rate. A cashout moves USD in play to the USD balance with no conversion, so it is never blocked by price. Withdrawals (USD → SOL) are blocked with `price_stale`, and deposits are queued.
+- **Who can play:** with a database configured, the $1 arena is paid. Guests can't spawn and get `sign_in_required`, so play value can never mix with real value. Entry also requires the current Terms to be accepted, an active account, and a balance of at least the stake.
+- **Ledger flow:**
+  - stake: player → `liability:in_play`
+  - cashout: in_play → player (net) + `revenue:rake`
+  - expired gold: in_play → `revenue:expired_gold`
+  - server-fault refund: in_play → player (full carried value)
+  - deaths and gold pickups move value within in_play and post nothing
+- **Durability:** the tick loop never waits on the database. Every value-out event is appended to `data/journal/usd1.ndjson` and fsync'd before the arena applies it, then posted asynchronously with retries. Every event carries a stable idempotency key, so on boot the journal is replayed and then rotated, and nothing posts twice.
+- **Restarts:**
+  - Every 5 s the arena writes gold on the ground and live paid snakes to `data/arena-state/usd1.json`.
+  - After a graceful shutdown, the gold is restored on boot (it stays in play).
+  - After a crash, the snakes in the last snapshot are refunded as a server fault, keyed `crash:<snapshotTime>:<snakeId>` so a refund can't repeat, and the gold is restored.
+  - Value that moved between the last snapshot and the crash is caught by the reconciliation alert for human review.
+- **Reconciliation:** once a minute, the ledger's in_play must equal the value in the arena plus journaled-but-unposted settlements. Two misses in a row raise `book_game_mismatch`.
+- **Settlement code is written twice:** `money/settleA.ts` uses the shared helpers and `money/settleB.ts` is an independent implementation. A property test requires them to agree on 100k random inputs, and checks that payout ≤ carried, net + rake = gross, and gross + remaining = carried. The arena uses A, and B exists only to check it.
+- **Cashout display:**
+  - The button shows "you receive $X", the net after the fee.
+  - The value label on the snake stays gross.
+  - The ring is a snapshot flag, so only players within interest range ever receive it.
+- **Withdrawal amounts:**
+  - The minimum withdrawal is $1.00.
+  - The USD amount converts to lamports at a fresh price (floored), and the 5,000-lamport network fee comes out of the amount sent.
+  - If the actual fee differs from the estimate, the difference is booked to `expense:network_fees`.
+- **Withdrawal requests:**
+  - Requests are idempotent on (account, client key). The client creates one key per form, so a double click or a retry pays once.
+  - A destination must be a valid, on-curve address that isn't ours.
+  - The outbox won't sign a withdrawal the hot wallet can't cover. It alerts `hot_insufficient` and waits for a top-up from cold.
+  - A transfer marked failed is reversed in full, automatically.
+  - Known gap: a transfer that fails on-chain still costs the hot wallet its fee, and that fee isn't booked yet. The book/chain check flags the difference.
+- **Hot→cold rebalancing:** it never moves SOL that queued withdrawals are owed. The cap is 20% of USD liabilities plus pending withdrawal lamports.
+- **Reserves:** reserves include pending SOL withdrawals, valued at the same price. A negative book cash balance is clamped to zero for display and raises an alert, instead of breaking the public page.
+- **Anti-abuse (safety config, on by default):**
+  - at least one paid game since the last credited deposit before any withdrawal (`WITHDRAW_REQUIRE_PLAY_AFTER_DEPOSIT`)
+  - at most 5 withdrawals and $1,000 per 24 h
+  - withdrawals rate-limited per account
+  - the same two accounts killing each other 10 times in a UTC day raises `suspicious_play` for human review. Enforcement stays a human decision, per spec.
+- **Payout feed:** `GET /api/payouts` is the public payout feed: settled withdrawals with amount, transaction hash and time, and no account details.
+- **Dev credit:** `pnpm dev:credit <email> <dollars>` credits play-test dollars locally while the devnet faucet needs a human. It refuses to run unless the database is local, `NODE_ENV=development` and the cluster is devnet. The credit is booked as owner capital, so the ledger balances, but reserves show it as unbacked.
+- **Acceptance:** the spec's "10 consecutive clean deposit, play, cashout, withdraw cycles with no manual intervention" passes as an automated test against real Postgres and a deterministic fake chain (`paid.test.ts`). It ends with a zero trial balance in both currencies, reserves ≥ 1.0 and no failure alerts. The same run on real devnet is still to do: it needs a funded payer and hot wallet.
+
+## 2026-11-25: Phase 6 (load test): protocol v2 and measurements
+
+- **Protocol v2 (delta bodies):**
+  - Every snake record carries its float32 head, mass, angle, value, flags and segment count.
+  - The full body (int16 points) and the name are sent only as a keyframe: on first sight, on re-entering view, and every 20 ticks (1 s).
+  - Between keyframes the client rebuilds bodies with the same `followChain` the server's `stepSnake` runs, then resizes to the server's exact segment count. A test checks the rebuild stays within int16 rounding of the server body.
+  - Safe because WebSocket runs over TCP (ordered, lossless).
+- **Pellets and orbs:**
+  - Both are int16-quantized and pre-encoded per 512 px cell; a cell is re-encoded only when it changes.
+  - Pellets are resent every 6 ticks and orbs every 3, staggered per player so there's no fan-out spike.
+  - Orb ids are no longer sent, since the client never used them.
+- **Interest box:** cell-aligned, with a half-size of at least 1,200 px. The minimum client zoom is now 0.8 to match.
+- **Roster broadcasts removed:** every spawn and death used to send JSON to every player, which was O(players) messages per event and about 32% of server CPU at 300 bots. Names now travel in keyframes.
+- **Rate limits:** the HTTP rate limiter no longer counts `/ws` upgrades, which have their own connect limiter. Before this, more than 300 connections a minute from one IP were wrongly refused.
+- **Spawn:** spawn rules now query only nearby bodies through the grid (radius 1,400; clearance capped at 1,200). Snakes spawned since the last grid rebuild are included, which fixed overlapping spawns.
+- **In-process benchmark at 1,000 players (`tools/bench-arena.ts`):**
+
+  | Metric           | Before     | After       |
+  | ---------------- | ---------- | ----------- |
+  | Tick p50         | 102 ms     | about 38 ms |
+  | Steady p99       | 450–525 ms | about 50 ms |
+  | Bytes per player | 359 KB/s   | 48 KB/s     |
+
+  Start-up, with all 1,000 snakes spawning at once, still spikes to about 450 ms.
+
+- **Networked (`pnpm bot-army`, server and bots on this Windows machine):**
+  - 200 bots: p50 18 ms, p99 under 50 ms, no drops.
+  - 677 bots: p50 70 ms. The event loop is saturated by per-message socket writes (`writev` was 42% of server CPU at 300 bots), and new connections start being refused.
+  - The 1,000-bot gate (p99 < 50 ms) does not pass on the `ws` transport on this machine.
+- **Next step, blocked on an owner decision:** swap the game socket to uWebSockets.js (as anticipated above), or reduce per-player send rate. uWS isn't published on npm, and installing it from GitHub was refused by the session's permission check.
+- **2026-11-25 update:** the owner approved uWebSockets.js (v20.72.0, from GitHub).
+  - **How it's wired:**
+    - The game socket runs on uWS on `GAME_PORT` (default 8081), via `GAME_TRANSPORT=uws`, the default.
+    - Fastify keeps HTTP, and the `ws` route stays on the HTTP port for tests and as a fallback.
+    - Both transports share one connection handler (`net/gameSocket.ts`).
+    - Inputs from attached players are handled synchronously on the hot path.
+    - Slow clients (over 256 KB queued) skip snapshots and resync from the next keyframe.
+    - The Docker base is now Debian slim, because uWS ships glibc binaries.
+  - **Result on this Windows machine:** at 600 bots, 31% of server CPU is the native send inside uWS, the per-message loopback TCP write the OS charges (about 20–25 µs here). With 1,000 bots × 20 snapshots/s that alone is about 50% of a core, so the 1,000-bot gate still fails here (p50 about 64 ms). This is a Windows syscall cost rather than a library cost; Linux loopback writes are several times cheaper. Running the gate on Linux, as production will be, is the next step.
+
+## 2026-11-25: Phase 7 (practice arena, minimap, mobile, cosmetics)
+
+- **Phase gate exception (owner's decision):** phase 7 started before the phase 6 load gate passed. The 1,000-bot test will run on the first Linux server.
+- **Practice arena (`FLAG_PRACTICE_ARENA`, default off):**
+  - Each player gets their own arena: one human plus `PRACTICE_BOTS` (default 15) server bots. Sessions are capped at `PRACTICE_MAX_SESSIONS` (default 20), since each one is a full simulation on the main tick loop.
+  - "Same map size as paid": the same wall formula, so 16 snakes give the same radius as a paid arena with 16 players.
+  - "Wall within 10–15% of paid contraction rate": the practice wall contracts 12% slower (it takes 91 ticks to the paid wall's 80).
+  - Everything else follows the spec: no minimap or crown, gross values only, and a countdown that runs but pays nothing. The death screen shows the value greyed and struck through, with a "Play for real: deposit" button.
+  - A session ends immediately on disconnect. There's no 30 s grace, because nothing real is at stake.
+- **Bots:**
+  - A bot is an ordinary player whose connection discards everything, driven by a server-side brain. It obeys identical physics, turn caps and collisions, and steering noise comes from the documented `botNoise` stream.
+  - Bots never cash out: refused in code, and tested.
+  - Bots never appear in paid arenas: the only place they're created is practice sessions.
+  - `PRACTICE_BOT_SKILL` (0–1, default 0.6) sets look-ahead, reaction, aggression and clumsiness. It's the knob for "tune until practice and paid cashout rates are within 10 points". The stats log reports `cashoutRatePct` (paid) and `practiceCashoutRatePct`, so it can be tuned against real data after launch. It can't be tuned before there are real players.
+- **Minimap:**
+  - The server records head positions (int8, relative to the wall radius) every 10 ticks, and broadcasts the frame from 2.5 s ago once a second, encoded once per broadcast.
+  - The crown marks the highest carried value, and no values are sent.
+  - The minimap starts collapsed on touch devices and is absent in practice.
+- **Controls:**
+  - Touch is chosen when `matchMedia('(pointer: coarse)')` matches and the device supports touch. A Controls setting (Auto, Touch or Mouse) in the top bar overrides it and is saved, and changing it reloads the page.
+  - Touch layout: a floating joystick on the left two-thirds, anchored where the thumb lands; Boost bottom-right; Cash out directly above Boost.
+  - Phones in portrait get a "rotate to landscape" overlay.
+  - Audio unlocks on the first gesture, with synthesized cues for cashout, death and the countdown.
+- **Cosmetics:**
+  - Skins are visual only: no effect on size, speed, hitbox or value.
+  - Each skin is bought once with account balance. The money path is one serializable transaction (player → `revenue:cosmetics`), with ownership unique per account and skin. A double click charges once (tested).
+  - A new skin applies from the next connection.
+  - The skin's wire id travels in keyframes.
+  - **Prices are placeholders** ($0.99–$2.99 in `packages/shared/src/cosmetics.ts`). The owner sets the real prices.
+- **Feature flags:** they are re-checked on every (re)connect, so a server restart can't leave a stale flag.
+
+## 2026-11-26: Owner payouts and mainnet guard
+
+- **Owner payouts (`FLAG_OWNER_DRAWS`):**
+  - Once a day, house revenue (rake, expired gold and cosmetics) not yet paid out is sent as SOL to `OWNER_PAYOUT_ADDRESS`, through the chain outbox.
+  - A payout is capped so reserves stay at or above 1.05× everything owed to players (`OWNER_DRAW_RESERVE_BPS`).
+  - Only one payout is in flight at a time, conversion uses a fresh price only, the minimum payout is $10, and the house pays the network fee.
+  - A payout that fails for good is reversed.
+- **Owner-requested address:** the payout address is set in the owner's local `.env` only (it's not secret, but it's configuration, not code).
+- **Mainnet guard:** the server refuses `FLAG_MAINNET` unless `COMPANY_NAME` and `COMPANY_ADDRESS` are set. Real-money play shows a named operator and address, as the spec's trust surface requires.
+
+## 2026-11-27: Leaderboard and levels
+
+- **Winnings:** computed from ledger journal entries: net cashouts + fault refunds − stakes. The board can't disagree with real money movement.
+- **Board:** all-time and the last 7 days, top 20, cached for 60 s. Only accounts with positive winnings appear.
+- **Visibility (opt-out):** players appear by display name only (never email or id). They can hide themselves with "Show my name and winnings on the leaderboard", which is on by default. Opt-out, not opt-in, keeps the board populated for liquidity, and the display name is already shown above the snake in-game.
+- **XP:** earned in paid games only (not practice, not guests): 10 per game + 20 per kill + 1 per 10 s alive + 25 for a completed cashout, capped at 500 per game.
+- **Levels:** level L starts at 100·L·(L−1)/2 XP. Levels are cosmetic standing: no gameplay or payout effect.
+- **Review flag** (spec 11, "statistical flags on leaderboard top"): any all-time top-10 player with 20+ games and at least 80% of games cashed out raises a `leaderboard_review` alert. A human decides on any action.
+
+## 2026-11-27: Feature parity with the competitor (owner's decision)
+
+The owner asked to match Money Slither's feature set: remove what they don't have, add what they do.
+
+- **Removed:**
+  - the minimap
+  - partial cashout: full cashout only; the settlement functions still support `requested` internally and stay tested
+  - spawn protection (`SPAWN_PROTECTION_TICKS = 0`)
+  - press-to-start cashout, replaced by **hold Q (or hold the button) for 3 s**; releasing early cancels, with the 1 s cooldown
+- **Changed:**
+  - a disconnected snake now **stops** and can be killed; it's removed (and spills) after the 30 s grace if there's no reconnect
+  - the practice arena is **on by default**, since the competitor has one
+- **Kept, as recommended:** refunds on server faults, the public reserves page and payout feed, the net "you receive" figure on the cashout button, and server-authoritative anti-cheat.
+- **These override spec sections 3 and 4:** spawn protection, the 30 s keep-moving disconnect rule, and click-to-cash-out.
+- **Added for parity (2026-11-27):**
+  - **Stake tiers:** $1 / $10 / $100, with $10 replacing the spec's $5. The $10 tier has the same $2 rake cap as the other small tiers.
+    - Each tier is its own arena with its own money journal and state file. Every journal is replayed at boot, even for tiers that are switched off.
+    - Reconciliation checks the shared in-play liability against all arenas together.
+    - $10 and $100 stay behind `FLAG_TIER_10` / `FLAG_TIER_100` (off), and show as "soon" in the lobby.
+    - Players switch tier in the lobby, never while alive in their current tier.
+  - **Google sign-in:**
+    - OAuth code flow with PKCE, with the token exchanged server-side and the ID token checked via Google's `tokeninfo` (audience, issuer, verified email, expiry).
+    - State is kept in a signed 10-minute cookie.
+    - A first-time Google user completes the same 18+ and Terms steps as email signup.
+    - An existing email account is linked by verified email. Google-only accounts can't sign in with a password.
+    - It's enabled only when `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `PUBLIC_BASE_URL` and `COOKIE_SECRET` are set.
+  - **Lobby:**
+    - a display name edit (2–16 characters)
+    - a wallet box: balance in $ and SOL, copy deposit address, refresh, add funds, withdraw
+    - a Discord button (`DISCORD_URL`)
+  - **Add to home screen:** a web manifest plus iOS meta tags. The icons are original, generated by `tools/gen-icons.ts`.
+
+## Money review fixes (2026-11-27)
+
+A review of the money code before merging found five issues. Each fix has a test that fails on the old code.
+
+- **Crash restore double payout.**
+  - Every journal event now carries the process's run id and a sequence number. Every arena state snapshot records the journal position it was taken at.
+  - On a crash restore, events the previous process journaled after the snapshot are applied: a journaled cashout or fault refund is subtracted from that snake's refund, and gold whose expiry was journaled (event now lists `orbIds`) is not restored.
+  - State is also saved right after each paid entry (so a stake that entered after the last 5 s save is refunded) and right before cashouts are journaled (so the snapshot holds every pickup up to the cashout).
+  - Deaths and pickups between a snapshot and a crash are still not journaled; the book-vs-game reconciliation alert covers them.
+- **Sweeps never move unrecorded SOL.** Before sweeping a deposit address, custody compares its chain balance with what the books expect there (recorded deposits minus settled sweeps and failed-sweep fees). If the chain holds more (a missed webhook), the address is skipped, its recent signatures are queued for deposit processing, and `deposit_unrecorded` alerts if it is still unrecorded after 10 minutes.
+- **Fees of transfers that fail on chain are booked.** A transfer that lands with an on-chain error moved nothing but still cost its source the fee: `network_fees` is debited and the source (hot, or custody deposits for a sweep) credited, in the same transaction that marks it failed.
+- **Hot wallet sends wait rather than fail.** Before signing a withdrawal, owner payout or hot-to-cold move, the outbox subtracts transfers still in flight from the same wallet and keeps the rent-exempt minimum (890,880 lamports) in the wallet. Hot-to-cold rebalancing never targets below that minimum either.
+- **Owner payouts cannot double.** Passes in one process are serialised, and every check (nothing in flight, revenue available, reserves headroom) runs inside the SERIALIZABLE transaction that books the draw, so two processes cannot both draw.
+- **Smaller review fixes:**
+  - **Stuck settlements alert.** `settlement_unposted` fires when a journaled settlement has waited more than 60 s to post. The in-play reconciliation counts queued value on the game side, so it could never see a queue that does not drain.
+  - **State file is durable.** Arena state is written to a temp file, fsynced, renamed over the old one, and the directory fsynced (a no-op on Windows). An unreadable file is renamed to `.corrupt-<time>` and the arena boots without it, with an alert; its value stays in the in-play balance for human review.
+  - **Sub-minimum deposits are owed.** The unclaimed deposits account is now a liability (`liability:unclaimed_deposits:SOL`, renamed by migration 007), so reserves and owner-payout headroom count it as owed.
+  - **Withdrawals settle against their own reserve.** Each withdrawal's transfer stores what it reserved in withdrawals pending (`reserved_lamports`, backfilled by migration 007), and settlement clears exactly that, so a changed fee estimate never strands lamports.
+
+## Minimap restored (2026-11-27)
+
+The parity pass removed the minimap, but the competitor has one, practice included, so it is back. It works as before: top-left, drawn from a server frame delayed 2.5 s, heads only (no values on the wire), and a crown on the snake carrying the most. It collapses to a button on touch screens. It now shows in the practice arena too.

@@ -2,4 +2,11 @@ packages:
   - apps/*
   - packages/*
 allowBuilds:
+  # The local dev/test database for each platform (CI uses a Postgres service instead).
+  '@embedded-postgres/darwin-arm64': true
+  '@embedded-postgres/darwin-x64': true
+  '@embedded-postgres/linux-x64': true
+  '@embedded-postgres/windows-x64': true
+  bufferutil: false
   esbuild: true
+  utf-8-validate: false

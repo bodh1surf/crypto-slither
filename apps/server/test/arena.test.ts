@@ -103,27 +103,10 @@ describe('collision', () => {
 });
 
 describe('spawn protection', () => {
-  it('lasts 1.5s and makes the snake intangible', () => {
-    const { arena, ps } = setup(2);
-    const [a, b] = ps as [(typeof ps)[0], (typeof ps)[0]];
-    place(arena, b.snake, 200, 0, 0);
-    b.snake.protectedUntil = arena.tickNo + SPAWN_PROTECTION_TICKS;
-    place(arena, a.snake, 100, 30, -Math.PI / 2);
-    arena.tick();
-    arena.tick();
-    // b is intangible, so a passes through.
-    expect(arena.snakes.has(a.snake.id)).toBe(true);
-    expect(SPAWN_PROTECTION_TICKS).toBe(30);
-  });
-
-  it('ends early on boost', () => {
+  it('is gone: a new snake is vulnerable immediately', () => {
     const { arena, ps } = setup(1);
-    const a = ps[0]!;
-    place(arena, a.snake, 0, 0, 0, 500);
-    a.snake.protectedUntil = arena.tickNo + SPAWN_PROTECTION_TICKS;
-    arena.input(a.player, { seq: 1, angle: 0, boost: true });
-    arena.tick();
-    expect(arena.isProtected(a.snake)).toBe(false);
+    expect(SPAWN_PROTECTION_TICKS).toBe(0);
+    expect(arena.isProtected(ps[0]!.snake)).toBe(false);
   });
 });
 
@@ -167,9 +150,9 @@ describe('gold', () => {
     arena.tick();
     arena.tick();
     expect(arena.snakes.has(a.snake.id)).toBe(false);
-    // Drive b back over its own former position... simpler: teleport b onto each orb.
-    const snap = b.conn.snaps.at(-1)!;
-    for (const o of snap.orbs) {
+    // Orbs are resent every few ticks; let one go out, then teleport b onto each orb.
+    for (let i = 0; i < 3; i++) arena.tick();
+    for (const o of [...b.conn.lastOrbs]) {
       place(arena, b.snake, o.x, o.y, 0);
       arena.tick();
     }
@@ -199,7 +182,7 @@ describe('gold', () => {
 });
 
 describe('sessions and disconnect', () => {
-  it('snake continues on last heading for 30s, then dies', () => {
+  it('a disconnected snake stops where it is, then dies after 30s', () => {
     const { arena, sessions, ps } = setup(1);
     const a = ps[0]!;
     place(arena, a.snake, 0, 0, 0, 100);
@@ -209,7 +192,8 @@ describe('sessions and disconnect', () => {
     const y0 = a.snake.motion.points[1]!;
     for (let i = 0; i < DISCONNECT_GRACE_TICKS - 1; i++) arena.tick();
     expect(arena.snakes.has(a.snake.id)).toBe(true);
-    expect(a.snake.motion.points[1]).toBeCloseTo(y0); // straight line
+    expect(a.snake.motion.points[1]).toBeCloseTo(y0);
+    expect(a.snake.motion.points[0]).toBeCloseTo(0); // did not move
     arena.tick();
     arena.tick();
     expect(arena.snakes.has(a.snake.id)).toBe(false);

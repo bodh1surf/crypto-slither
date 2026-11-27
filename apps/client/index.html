@@ -8,6 +8,14 @@
       content="Skill-based, player versus player snake arena. No random draw."
     />
     <title>Snake Arena</title>
+    <!-- Add to home screen (Android/Chrome manifest, iOS meta tags). -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#0b0f17" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Snake Arena" />
     <style>
       :root {
         color-scheme: dark;
@@ -96,6 +104,338 @@
         padding: 8px 14px;
         border-radius: 8px;
       }
+      .account-bar {
+        position: fixed;
+        top: 10px;
+        right: 12px;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        font-size: 14px;
+        z-index: 5;
+      }
+      .account-bar .bal {
+        color: #f5c542;
+        font-weight: 600;
+      }
+      button.link {
+        background: none;
+        color: #9fb4ff;
+        padding: 0;
+        margin: 0;
+        font-size: inherit;
+        font-weight: 400;
+      }
+      button.small,
+      a.button {
+        font-size: 14px;
+        padding: 6px 14px;
+        margin: 0;
+      }
+      a.button {
+        display: inline-block;
+        border-radius: 8px;
+        background: #263048;
+        color: #fff;
+        text-decoration: none;
+      }
+      a.button.primary {
+        background: #f5c542;
+        color: #1a1300;
+        font-weight: 700;
+      }
+      .modal {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.55);
+        z-index: 10;
+      }
+      .modal-box {
+        max-width: min(520px, 92vw);
+        max-height: 86dvh;
+        overflow: auto;
+        text-align: left;
+      }
+      .stack {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .stack input:not([type='checkbox']) {
+        width: auto;
+      }
+      .check {
+        font-size: 14px;
+        color: #c9d3e6;
+      }
+      .error {
+        color: #ff8a8a;
+        min-height: 1em;
+      }
+      .muted {
+        color: #8592ab;
+        font-size: 13px;
+      }
+      .fee-line {
+        color: #6b7280;
+        font-size: 12px;
+        margin-top: 4px;
+      }
+      .addr {
+        display: block;
+        word-break: break-all;
+        background: #111827;
+        padding: 8px;
+        border-radius: 6px;
+        margin: 8px 0;
+      }
+      .qr svg {
+        width: 200px;
+        height: 200px;
+        background: #fff;
+        border-radius: 8px;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin: 8px 0;
+      }
+      .terms {
+        white-space: pre-wrap;
+        font:
+          13px/1.5 system-ui,
+          sans-serif;
+      }
+      .history,
+      .how {
+        font-size: 14px;
+        color: #c9d3e6;
+      }
+      details {
+        margin: 6px 0;
+      }
+      summary {
+        cursor: pointer;
+      }
+      .close {
+        display: block;
+        margin-top: 14px;
+      }
+      button.cashout {
+        position: fixed;
+        right: 16px;
+        bottom: 34px;
+        z-index: 6;
+        font-size: 16px;
+        padding: 12px 18px;
+        background: linear-gradient(90deg, #f5c542 calc(var(--progress, 0) * 100%), #e0b23a 0);
+      }
+      button.cashout.counting {
+        background: linear-gradient(90deg, #7cf59b calc(var(--progress, 0) * 100%), #f5c542 0);
+      }
+      .toast {
+        position: fixed;
+        left: 50%;
+        bottom: 80px;
+        transform: translateX(-50%);
+        background: rgba(15, 20, 32, 0.95);
+        border: 1px solid #f5c542;
+        padding: 10px 16px;
+        border-radius: 10px;
+        z-index: 8;
+        max-width: 90vw;
+        text-align: center;
+      }
+      .withdraw input {
+        width: 100%;
+        box-sizing: border-box;
+      }
+      button.secondary {
+        background: #263048;
+        color: #e8ecf3;
+        font-size: 15px;
+      }
+      .practice-value {
+        color: #4b5568 !important;
+        text-decoration: line-through;
+      }
+      #practiceBanner {
+        position: fixed;
+        top: 48px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(38, 48, 72, 0.9);
+        padding: 6px 12px;
+        border-radius: 8px;
+        font-size: 13px;
+      }
+      .minimap {
+        position: fixed;
+        top: 10px;
+        left: 10px;
+        width: 150px;
+        height: 150px;
+        z-index: 4;
+        pointer-events: none;
+      }
+      .minimap-toggle {
+        position: fixed;
+        top: 10px;
+        left: 166px;
+        z-index: 4;
+        margin: 0;
+        padding: 4px 8px;
+        font-size: 14px;
+        background: #263048;
+        color: #fff;
+      }
+      .joy-base {
+        position: fixed;
+        width: 120px;
+        height: 120px;
+        margin: -60px 0 0 -60px;
+        border-radius: 50%;
+        border: 2px solid rgba(255, 255, 255, 0.35);
+        background: rgba(255, 255, 255, 0.06);
+        z-index: 5;
+        pointer-events: none;
+      }
+      .joy-knob {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 56px;
+        height: 56px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.4);
+      }
+      .boost-btn {
+        position: fixed;
+        right: 18px;
+        bottom: 24px;
+        width: 96px;
+        height: 96px;
+        border-radius: 50%;
+        font-size: 18px;
+        z-index: 6;
+        margin: 0;
+        background: rgba(124, 245, 155, 0.85);
+      }
+      /* On touch, the cashout button sits above boost: reachable without lifting the steering thumb. */
+      body.touch button.cashout {
+        right: 14px;
+        bottom: 132px;
+        font-size: 18px;
+        padding: 16px 18px;
+      }
+      body.touch .account-bar {
+        font-size: 16px;
+      }
+      #landscape {
+        display: none;
+      }
+      @media (orientation: portrait) and (pointer: coarse) {
+        #landscape {
+          display: flex;
+          position: fixed;
+          inset: 0;
+          z-index: 50;
+          align-items: center;
+          justify-content: center;
+          background: #0b0f17;
+          font-size: 20px;
+          text-align: center;
+          padding: 24px;
+        }
+      }
+      .tiers {
+        display: flex;
+        gap: 8px;
+        justify-content: center;
+        margin: 12px 0 4px;
+      }
+      .tiers button {
+        margin: 0;
+        min-width: 70px;
+        background: #1c2436;
+        color: #e8ecf3;
+        border: 2px solid #263048;
+      }
+      .tiers button.selected {
+        border-color: #f5c542;
+        color: #f5c542;
+      }
+      .tiers button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      .levelbar {
+        margin: 10px auto 4px;
+        width: 240px;
+        font-size: 12px;
+        color: #9aa6bd;
+      }
+      .levelbar .track {
+        height: 6px;
+        border-radius: 3px;
+        background: #263048;
+        overflow: hidden;
+        margin-top: 4px;
+      }
+      .levelbar .fill {
+        height: 100%;
+        background: #7cf59b;
+      }
+      .board {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 14px;
+        margin: 6px 0;
+      }
+      .board td {
+        padding: 3px 6px;
+        border-bottom: 1px solid #1c2436;
+      }
+      .board td.money {
+        color: #f5c542;
+        text-align: right;
+      }
+      .board td.rank {
+        color: #6b7280;
+        width: 2em;
+      }
+      .lobby-name {
+        margin-top: 10px;
+        font-size: 18px;
+      }
+      .lobby-wallet {
+        margin: 10px auto;
+        padding: 10px;
+        border: 1px solid #263048;
+        border-radius: 10px;
+        max-width: 280px;
+      }
+      .lobby-wallet .bal-big {
+        font-size: 24px;
+        font-weight: 700;
+        color: #f5c542;
+      }
+      .lobby-wallet .row {
+        justify-content: center;
+      }
+      button.google {
+        background: #fff;
+        color: #1f1f1f;
+      }
+      a.button.discord {
+        background: #5865f2;
+        margin-top: 10px;
+      }
+      .mini-board {
+        text-align: left;
+        margin-top: 10px;
+      }
       footer {
         position: fixed;
         right: 8px;
@@ -111,15 +451,21 @@
       <h1>Snake Arena</h1>
       <p id="tagline"></p>
       <input id="name" maxlength="16" autocomplete="off" /><br />
-      <button id="play"></button>
+      <div id="tiers" class="tiers"></div>
+      <button id="play"></button><br />
+      <button id="practice" class="secondary" hidden></button>
       <p id="controls" style="font-size: 13px"></p>
+      <div id="lobbyExtras"></div>
     </div>
     <div id="death" class="panel" hidden>
       <h1 id="deathMsg"></h1>
       <p id="deathValue"></p>
-      <button id="again"></button>
+      <button id="again"></button><br />
+      <button id="depositCta" class="secondary" hidden></button>
     </div>
     <div id="notice" hidden></div>
+    <div id="practiceBanner" hidden></div>
+    <div id="landscape"></div>
     <div id="debug"></div>
     <footer>Practice build: play value only, no real money.</footer>
     <script type="module" src="/src/main.ts"></script>

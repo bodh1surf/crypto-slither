@@ -88,13 +88,22 @@ export function stepSnake(s: MotionState, intent: Intent): StepResult {
   const boosted = intent.boost && canBoost(s.mass);
   const v = speedPerTick(boosted);
 
-  const pts = s.points;
-  const hx = (pts[0] ?? 0) + Math.cos(s.angle) * v;
-  const hy = (pts[1] ?? 0) + Math.sin(s.angle) * v;
+  const hx = (s.points[0] ?? 0) + Math.cos(s.angle) * v;
+  const hy = (s.points[1] ?? 0) + Math.sin(s.angle) * v;
+  followChain(s.points, hx, hy);
+
+  resizeBody(s);
+  return { boosted, turnClamped: requested > MAX_TURN_PER_TICK + 1e-9 };
+}
+
+/**
+ * Move the head to (hx, hy) and pull the body after it (follow-the-leader).
+ * The server runs this inside stepSnake; clients run the same function to
+ * rebuild remote bodies from head-only snapshot updates, so both agree.
+ */
+export function followChain(pts: number[], hx: number, hy: number): void {
   pts[0] = hx;
   pts[1] = hy;
-
-  // Follow-the-leader chain constraint.
   const n = pts.length >> 1;
   for (let i = 1; i < n; i++) {
     const px = pts[(i - 1) * 2] as number;
@@ -110,9 +119,6 @@ export function stepSnake(s: MotionState, intent: Intent): StepResult {
       pts[i * 2 + 1] = py + dy * k;
     }
   }
-
-  resizeBody(s);
-  return { boosted, turnClamped: requested > MAX_TURN_PER_TICK + 1e-9 };
 }
 
 /** Grow (duplicate tail) or shrink (truncate) to match mass. */

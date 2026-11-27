@@ -3,11 +3,18 @@ import {
   TICK_MS,
   cents,
   formatUsd,
+  BodyTracker,
+  type OrbView,
   type PelletView,
   type ServerControl,
   type SnakeView,
   type Snapshot,
 } from '@arena/shared';
+import { AccountUi } from './account.js';
+import { sfx, unlockAudioOnFirstGesture } from './audio.js';
+import { Minimap } from './minimap.js';
+import { TouchInput, useTouch } from './touch.js';
+import { CashoutUi } from './cashout.js';
 import { t } from './copy/index.js';
 import { DesktopInput } from './input.js';
 import { Interpolator } from './interp.js';
@@ -31,6 +38,9 @@ const playBtn = $<HTMLButtonElement>('play');
 const againBtn = $<HTMLButtonElement>('again');
 
 document.title = t('title');
+$('practiceBanner').textContent = t('practiceBanner');
+$('landscape').textContent = t('landscape');
+$('depositCta').textContent = t('depositCta');
 $('tagline').textContent = t('tagline');
 $('controls').textContent = t('controlsDesktop');
 nameInput.placeholder = t('namePlaceholder');
@@ -40,12 +50,31 @@ nameInput.value = localStorage.getItem('name') ?? '';
 
 const params = new URLSearchParams(location.search);
 const lagMs = Math.max(0, Math.min(1000, Number(params.get('lag') ?? 0) || 0));
+// Same origin by default (the Vite dev server proxies /ws to the game server).
 const serverUrl =
   (import.meta.env['VITE_SERVER_URL'] as string | undefined) ??
-  `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:8080/ws`;
+  `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 
 const renderer = new Renderer(canvas);
-const input = new DesktopInput(canvas);
+const desktop = new DesktopInput(canvas);
+const touchMode = useTouch();
+const touch = touchMode ? new TouchInput(canvas, t('boost')) : null;
+/** Steering source: the floating joystick on touch devices, the cursor otherwise. */
+const input = {
+  get angle(): number {
+    return touch ? touch.angle : desktop.angle;
+  },
+  get boost(): boolean {
+    return touch ? touch.boost : desktop.boost;
+  },
+  get zoom(): number {
+    return touch ? touch.zoom : desktop.zoom;
+  },
+};
+document.body.classList.toggle('touch', touchMode);
+const minimap = new Minimap(touchMode);
+unlockAudioOnFirstGesture();
+let inPractice = false;
 const predictor = new Predictor();
 const interp = new Interpolator();
 const names = new Map<number, string>();
@@ -55,6 +84,8 @@ let seq = 0;
 let lastClientTick = performance.now();
 let lastSnap: Snapshot | null = null;
 let lastPellets: PelletView[] = [];
+let lastOrbs: OrbView[] = [];
+const tracker = new BodyTracker();
 let divSamples: number[] = [];
 let camX = 0;
 let camY = 0;
@@ -76,18 +107,27 @@ const net = new Net(
     },
     onControl: (m: ServerControl) => handleControl(m),
     onSnapshot: (s, at) => handleSnapshot(s, at),
+    onMinimap: (f) => minimap.update(f),
   },
   lagMs,
 );
 
 function connect(): void {
+  // The server resends every body as a keyframe after (re)connecting.
+  tracker.clear();
+  interp.clear();
   net.connect(nameInput.value || 'Anonymous', sessionStorage.getItem('token'));
 }
 
+const cashoutUi = new CashoutUi((m) => net.control(m));
+
 function handleControl(m: ServerControl): void {
+  cashoutUi.handle(m);
   switch (m.t) {
     case 'welcome':
-      sessionStorage.setItem('token', m.token);
+      refreshFlags();
+      if (m.token) sessionStorage.setItem('token', m.token);
+      else sessionStorage.removeItem('token');
       break;
     case 'spawned':
       selfId = m.snakeId;
@@ -95,7 +135,15 @@ function handleControl(m: ServerControl): void {
       menu.hidden = true;
       death.hidden = true;
       break;
+    case 'arena':
+      inPractice = m.practice;
+      if (!m.practice) currentTier = m.tier;
+      renderTiers();
+      $('practiceBanner').hidden = !m.practice;
+      practiceBtn.textContent = m.practice ? t('leavePractice') : t('practiceButton');
+      break;
     case 'died': {
+      sfx.death();
       selfId = 0;
       predictor.reset();
       const killer = m.killer ?? '';
@@ -111,13 +159,45 @@ function handleControl(m: ServerControl): void {
                 : t('diedBodyUnknown');
       $('deathMsg').textContent = msg;
       $('deathValue').textContent = t('carried', { value: formatUsd(cents(BigInt(m.valueCents))) });
+      // Practice: the value is shown greyed (it was never real) with a call to play for real.
+      $('deathValue').classList.toggle('practice-value', inPractice);
+      $('depositCta').hidden = !inPractice;
       death.hidden = false;
       break;
     }
-    case 'roster':
-      for (const a of m.add) names.set(a.id, a.name);
-      for (const r of m.remove) names.delete(r);
+    case 'cashedOut':
+    case 'refunded': {
+      if (m.t === 'cashedOut') sfx.cashout();
+      // A full cashout or a refund ends our snake without a death.
+      if (m.t === 'cashedOut' && m.remainingCents !== '0') break;
+      selfId = 0;
+      predictor.reset();
+      if (m.t === 'cashedOut' && inPractice) {
+        $('deathMsg').textContent = t('cashedOutTitle');
+        $('deathValue').textContent = t('cashedOutPractice', {
+          net: formatUsd(cents(BigInt(m.netCents))),
+        });
+        $('deathValue').classList.add('practice-value');
+        $('depositCta').hidden = false;
+      } else if (m.t === 'cashedOut') {
+        $('deathValue').classList.remove('practice-value');
+        $('depositCta').hidden = true;
+        $('deathMsg').textContent = t('cashedOutTitle');
+        $('deathValue').textContent = t('cashedOutMsg', {
+          gross: formatUsd(cents(BigInt(m.grossCents))),
+          rake: formatUsd(cents(BigInt(m.rakeCents))),
+          net: formatUsd(cents(BigInt(m.netCents))),
+        });
+      } else {
+        $('deathMsg').textContent = t('refundedTitle');
+        $('deathValue').textContent = t('refundedMsg', {
+          value: formatUsd(cents(BigInt(m.cents))),
+        });
+      }
+      death.hidden = false;
       break;
+    }
+
     case 'kicked':
       kicked = true;
       showNotice(
@@ -142,10 +222,14 @@ function handleControl(m: ServerControl): void {
 function handleSnapshot(s: Snapshot, at: number): void {
   lastSnap = s;
   if (s.pellets) lastPellets = s.pellets;
-  interp.push(s, at);
+  if (s.orbs) lastOrbs = s.orbs;
+  // v2 snapshots carry head-only deltas between keyframes; rebuild full bodies.
+  const views = tracker.apply(s.snakes);
+  for (const v of views) if (v.name) names.set(v.id, v.name);
+  interp.push({ tick: s.tick, wallRadius: s.wallRadius, snakes: views }, at);
   if (s.selfId !== 0) {
     selfId = s.selfId;
-    const own = s.snakes.find((x) => x.id === s.selfId);
+    const own = views.find((x) => x.id === s.selfId);
     if (own) {
       const d = predictor.reconcile(own, s.ackSeq);
       if (d >= 0) divSamples.push(d);
@@ -196,6 +280,12 @@ function frame(now: number): void {
     camY = pts[1] ?? camY;
   }
   const snap = interp.latest;
+  const ownView = lastSnap?.snakes.find((x) => x.id === selfId);
+  cashoutUi.update(
+    cents(ownView?.valueCents ?? 0n),
+    lastSnap?.tick ?? 0,
+    selfId !== 0 && ownView !== undefined,
+  );
   renderer.draw({
     camX,
     camY,
@@ -204,7 +294,7 @@ function frame(now: number): void {
     snakes,
     selfId,
     pellets: lastPellets,
-    orbs: snap?.orbs ?? [],
+    orbs: lastOrbs,
     names,
     now,
   });
@@ -213,8 +303,8 @@ function frame(now: number): void {
   overlay.textContent =
     `rtt ${net.rttMs.toFixed(0)}ms${lagMs ? ` (+${lagMs * 2} sim)` : ''} | ` +
     `div ${div.toFixed(1)}px ≈ ${(div / pxPerMs).toFixed(0)}ms | ` +
-    `srv tick ${((snap?.tickCost ?? 0) / 10).toFixed(1)}ms | ` +
-    `snakes ${snap?.snakes.length ?? 0} pellets ${lastPellets.length} gold ${snap?.orbs.length ?? 0}`;
+    `srv tick ${((lastSnap?.tickCost ?? 0) / 10).toFixed(1)}ms | ` +
+    `snakes ${snap?.snakes.length ?? 0} pellets ${lastPellets.length} gold ${lastOrbs.length}`;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -224,9 +314,76 @@ function play(): void {
   net.control({ t: 'respawn' });
 }
 playBtn.addEventListener('click', play);
+
+// Practice arena (bots only, nothing paid), shown only when the server enables it.
+const practiceBtn = $<HTMLButtonElement>('practice');
+practiceBtn.textContent = t('practiceButton');
+/** Re-checked on every (re)connect, so a server restart cannot leave it stale. */
+function refreshFlags(): void {
+  void fetch('/api/flags')
+    .then((r) =>
+      r.ok
+        ? (r.json() as Promise<{ practiceArena: boolean; tier10: boolean; tier100: boolean }>)
+        : { practiceArena: false, tier10: false, tier100: false },
+    )
+    .then((f) => {
+      practiceBtn.hidden = !f.practiceArena;
+      tierFlags = { tier10: f.tier10, tier100: f.tier100 };
+      renderTiers();
+    })
+    .catch(() => {});
+}
+
+// Stake tiers ($1 / $10 / $100). Disabled tiers show "soon".
+const TIER_BUTTONS = [
+  { id: 'usd1', label: '$1', flag: null },
+  { id: 'usd10', label: '$10', flag: 'tier10' },
+  { id: 'usd100', label: '$100', flag: 'tier100' },
+] as const;
+let currentTier = 'usd1';
+let tierFlags: Record<string, boolean> = {};
+function renderTiers(): void {
+  const box = $('tiers');
+  box.replaceChildren(
+    ...TIER_BUTTONS.map((tb) => {
+      const open = tb.flag === null || tierFlags[tb.flag] === true;
+      const b = document.createElement('button');
+      b.textContent = open ? tb.label : `${tb.label} · ${t('tierSoon')}`;
+      b.disabled = !open || inPractice;
+      b.classList.toggle('selected', tb.id === currentTier);
+      b.onclick = () => net.control({ t: 'selectTier', tier: tb.id });
+      return b;
+    }),
+  );
+}
+refreshFlags();
+practiceBtn.addEventListener('click', () => {
+  if (inPractice) {
+    net.control({ t: 'leavePractice' });
+    return;
+  }
+  net.control({ t: 'practice' });
+  window.setTimeout(() => net.control({ t: 'respawn' }), 100);
+});
+
 againBtn.addEventListener('click', play);
 nameInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') play();
 });
+
+// Money features exist only when the server has a database (it then serves /api/terms).
+void fetch('/api/terms', { credentials: 'same-origin' })
+  .then((r) => r.ok)
+  .catch(() => false)
+  .then(async (moneyEnabled) => {
+    const account = new AccountUi(moneyEnabled);
+    $('depositCta').addEventListener('click', () => account.openDeposit());
+    // Reconnect the game socket so the server sees the new identity (the socket auto-reconnects on close).
+    account.onIdentityChange = () => net.close();
+    cashoutUi.onBalanceChange = () => void account.refresh();
+    await account.refresh();
+    await account.maybeCompleteGoogle();
+    window.setInterval(() => void account.refresh(), 15_000);
+  });
 
 connect();

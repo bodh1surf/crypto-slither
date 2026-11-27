@@ -1,0 +1,19 @@
+# Local development services. Production runs managed equivalents.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: arena
+      POSTGRES_PASSWORD: arena-dev-only
+      POSTGRES_DB: arena
+    ports: ['55432:5432']
+    volumes: ['pgdata:/var/lib/postgresql/data']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U arena']
+      interval: 2s
+      retries: 30
+  redis:
+    image: redis:7-alpine
+    ports: ['56379:6379']
+volumes:
+  pgdata:

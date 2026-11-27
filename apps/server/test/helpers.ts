@@ -9,10 +9,13 @@ export class FakeConn implements Connection {
   readonly ip = '127.0.0.1';
   json: ServerControl[] = [];
   snaps: Snapshot[] = [];
+  /** Latest orb list (orbs are resent every few ticks, not every tick). */
+  lastOrbs: NonNullable<Snapshot['orbs']> = [];
   closed: { code: number; reason: string } | null = null;
-  sendBinary(d: ArrayBuffer): void {
-    const s = decodeSnapshot(new Uint8Array(d));
+  sendBinary(d: Uint8Array): void {
+    const s = decodeSnapshot(d);
     if (s) {
+      if (s.orbs) this.lastOrbs = s.orbs;
       this.snaps.push(s);
       if (this.snaps.length > 5) this.snaps.shift();
     }

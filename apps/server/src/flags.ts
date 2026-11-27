@@ -6,7 +6,7 @@ import type { Config } from './config.js';
 
 export interface Flags {
   mainnet: boolean;
-  tier5: boolean;
+  tier10: boolean;
   tier100: boolean;
   stablecoins: boolean;
   membership: boolean;
@@ -20,7 +20,7 @@ export interface Flags {
 export function flagsFrom(c: Config): Flags {
   return {
     mainnet: c.FLAG_MAINNET,
-    tier5: c.FLAG_TIER_5,
+    tier10: c.FLAG_TIER_10,
     tier100: c.FLAG_TIER_100,
     stablecoins: c.FLAG_STABLECOINS,
     membership: c.FLAG_MEMBERSHIP,
@@ -35,9 +35,9 @@ export function flagsFrom(c: Config): Flags {
 /** Flags that are safe to expose to the client (UI "coming soon" labels etc). */
 export function publicFlags(
   f: Flags,
-): Pick<Flags, 'tier5' | 'tier100' | 'practiceArena' | 'battleRoyale'> {
+): Pick<Flags, 'tier10' | 'tier100' | 'practiceArena' | 'battleRoyale'> {
   return {
-    tier5: f.tier5,
+    tier10: f.tier10,
     tier100: f.tier100,
     practiceArena: f.practiceArena,
     battleRoyale: f.battleRoyale,

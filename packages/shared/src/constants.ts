@@ -3,7 +3,7 @@
  * both run identical physics. Distances are in world pixels.
  */
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 // ---- Time: fixed timestep, physics never sees wall-clock dt ----
 export const TICK_HZ = 20;
@@ -69,7 +69,8 @@ export const WALL_CONTRACT_TICKS = ticksFromSeconds(4);
 export const WALL_GROW_TICKS = ticksFromSeconds(2);
 
 // ---- Spawn ----
-export const SPAWN_PROTECTION_TICKS = ticksFromSeconds(1.5);
+/** Spawn protection removed (owner decision, parity): new snakes are vulnerable at once. */
+export const SPAWN_PROTECTION_TICKS = 0;
 export const SPAWN_CANDIDATES_MIN = 25;
 export const SPAWN_CANDIDATES_MAX = 30;
 export const SPAWN_WALL_MARGIN_FRACTION = 0.15;
@@ -85,14 +86,16 @@ export const DISCONNECT_GRACE_TICKS = ticksFromSeconds(30);
 
 // ---- Networking ----
 /** Radius around the player's head within which entities are sent. */
-export const INTEREST_RADIUS = 1400;
+export const INTEREST_RADIUS = 1200;
 /** Pellets are static, so they are resent only every N ticks (orbs and snakes every tick). */
-export const PELLET_SNAPSHOT_EVERY = 3;
+export const PELLET_SNAPSHOT_EVERY = 6;
+/** Gold orbs never move either; resent on the same cadence. */
+export const ORB_SNAPSHOT_EVERY = 3;
 /** Remote snakes are rendered this far behind the newest snapshot. */
 export const INTERP_DELAY_MS = 100;
 /** Server keeps at most this many queued inputs per player; extras are dropped. */
 export const MAX_INPUT_QUEUE = 8;
-/** Minimap data is delayed by this many ticks. */
+/** Minimap data is delayed by this many ticks, so it never shows live positions. */
 export const MINIMAP_DELAY_TICKS = ticksFromSeconds(2.5);
 
 // ---- Play value (phases 1-3 only; replaced by real stakes in phase 5) ----

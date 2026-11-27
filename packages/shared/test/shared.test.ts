@@ -23,7 +23,11 @@ import {
   splitExact,
   stepSnake,
   sumCents,
-  type Snapshot,
+  BodyTracker,
+  KEYFRAME_EVERY_TICKS,
+  assembleSnapshot,
+  encodeSnakeRecord,
+  decodeHeaderAndSnake,
 } from '../src/index.js';
 
 describe('money', () => {
@@ -142,49 +146,224 @@ describe('protocol', () => {
     expect(decodeInput(bad)).toBeNull();
   });
 
-  it('round-trips a snapshot', () => {
-    const snap: Snapshot = {
-      tick: 1234,
-      ackSeq: 55,
-      selfId: 3,
-      wallRadius: 1500.5,
-      tickCost: 12,
-      snakes: [{ id: 3, flags: 1, mass: 200, angle: 0.5, valueCents: 150n, points: [1, 2, 3, 4] }],
-      pellets: [{ x: 10, y: -20, mass: 2 }],
-      orbs: [{ id: 9, x: 5, y: 6, valueCents: 7n }],
-    };
-    const out = decodeSnapshot(new Uint8Array(encodeSnapshot(snap)));
-    expect(out).not.toBeNull();
+  it('round-trips a keyframe snapshot', () => {
+    const out = decodeSnapshot(
+      new Uint8Array(
+        encodeSnapshot({
+          tick: 1234,
+          ackSeq: 55,
+          selfId: 3,
+          wallRadius: 1500.5,
+          tickCost: 12,
+          snakes: [
+            {
+              id: 3,
+              flags: 1,
+              mass: 200,
+              angle: 0.5,
+              valueCents: 150n,
+              points: [1.25, 2.5, 3.4, 4.6],
+            },
+          ],
+          pellets: [{ x: 10, y: -20, mass: 2 }],
+          orbs: [{ x: 5, y: 6, valueCents: 7n }],
+        }),
+      ),
+    );
     expect(out?.tick).toBe(1234);
-    expect(out?.snakes[0]?.valueCents).toBe(150n);
-    expect(Array.from(out?.snakes[0]?.points ?? [])).toEqual([1, 2, 3, 4]);
-    expect(out?.orbs[0]).toEqual({ id: 9, x: 5, y: 6, valueCents: 7n });
+    const sn = out?.snakes[0];
+    expect(sn?.valueCents).toBe(150n);
+    expect(sn?.flags).toBe(1); // keyframe bit stripped
+    // Head exact (float32), body quantised to whole pixels.
+    expect(Array.from(sn?.points ?? [])).toEqual([1.25, 2.5, 3, 5]);
+    expect(out?.orbs?.[0]).toEqual({ x: 5, y: 6, valueCents: 7n });
   });
 
-  it('encodes "pellets unchanged" as null', () => {
-    const snap: Snapshot = {
-      tick: 1,
-      ackSeq: 0,
-      selfId: 0,
-      wallRadius: 1,
-      tickCost: 0,
-      snakes: [],
-      pellets: null,
-      orbs: [],
+  it('encodes "unchanged" pellets and orbs as null', () => {
+    const out = decodeSnapshot(
+      new Uint8Array(
+        encodeSnapshot({
+          tick: 1,
+          ackSeq: 0,
+          selfId: 0,
+          wallRadius: 1,
+          tickCost: 0,
+          snakes: [],
+          pellets: null,
+          orbs: null,
+        }),
+      ),
+    );
+    expect(out?.pellets).toBeNull();
+    expect(out?.orbs).toBeNull();
+  });
+
+  it('head-only deltas rebuild the same body the server has (within 1px)', () => {
+    const server = { angle: 0, points: createBody(0, 0, 0, 800), mass: 800 };
+    const tracker = new BodyTracker();
+    const r = new Rng(3);
+    let worst = 0;
+    for (let t = 0; t < 400; t++) {
+      stepSnake(server, {
+        seq: t,
+        angle: server.angle + r.range(-0.4, 0.4),
+        boost: r.next() < 0.2,
+      });
+      if (t % 50 === 0) server.mass += 40; // growth between keyframes
+      const view = {
+        id: 7,
+        flags: 0,
+        mass: server.mass,
+        angle: server.angle,
+        valueCents: 100n,
+        points: server.points,
+      };
+      const key = t % KEYFRAME_EVERY_TICKS === 0;
+      const header = { tick: t, ackSeq: 0, selfId: 7, wallRadius: 5000, tickCost: 0 };
+      const snap = decodeSnapshot(
+        new Uint8Array(assembleSnapshot(header, [encodeSnakeRecord(view, key)], null, null)),
+      );
+      const [rebuilt] = tracker.apply(snap?.snakes ?? []);
+      expect(rebuilt?.points.length).toBe(server.points.length);
+      for (let i = 0; i < server.points.length; i++) {
+        worst = Math.max(
+          worst,
+          Math.abs((rebuilt?.points[i] as number) - (server.points[i] as number)),
+        );
+      }
+    }
+    expect(worst).toBeLessThan(1.5);
+  });
+
+  it('names travel with keyframes and survive head-only updates', () => {
+    const view = {
+      id: 4,
+      flags: 0,
+      mass: 100,
+      angle: 0,
+      valueCents: 1n,
+      points: createBody(0, 0, 0, 100),
+      name: 'Zoë 🐍',
     };
-    expect(decodeSnapshot(new Uint8Array(encodeSnapshot(snap)))?.pellets).toBeNull();
+    const header = { tick: 1, ackSeq: 0, selfId: 0, wallRadius: 1, tickCost: 0 };
+    const tracker = new BodyTracker();
+    const key = decodeSnapshot(
+      new Uint8Array(assembleSnapshot(header, [encodeSnakeRecord(view, true)], null, null)),
+    );
+    expect(key?.snakes[0]?.name).toBe('Zoë 🐍');
+    expect(tracker.apply(key?.snakes ?? [])[0]?.name).toBe('Zoë 🐍');
+    const delta = decodeSnapshot(
+      new Uint8Array(assembleSnapshot(header, [encodeSnakeRecord(view, false)], null, null)),
+    );
+    expect(delta?.snakes[0]?.name).toBeNull();
+    expect(tracker.apply(delta?.snakes ?? [])[0]?.name).toBe('Zoë 🐍');
+  });
+
+  it('skins travel with keyframes', () => {
+    const view = {
+      id: 5,
+      flags: 0,
+      mass: 100,
+      angle: 0,
+      valueCents: 1n,
+      points: createBody(0, 0, 0, 100),
+      name: 'x',
+      skin: 4,
+    };
+    const header = { tick: 1, ackSeq: 0, selfId: 0, wallRadius: 1, tickCost: 0 };
+    const tracker = new BodyTracker();
+    const key = decodeSnapshot(
+      new Uint8Array(assembleSnapshot(header, [encodeSnakeRecord(view, true)], null, null)),
+    );
+    expect(key?.snakes[0]?.skin).toBe(4);
+    const delta = decodeSnapshot(
+      new Uint8Array(assembleSnapshot(header, [encodeSnakeRecord(view, false)], null, null)),
+    );
+    tracker.apply(key?.snakes ?? []);
+    expect(tracker.apply(delta?.snakes ?? [])[0]?.skin).toBe(4);
+  });
+
+  it('the bot decoder finds one snake among keyframes with names', () => {
+    const a = {
+      id: 1,
+      flags: 0,
+      mass: 300,
+      angle: 0,
+      valueCents: 1n,
+      points: createBody(0, 0, 0, 300),
+      name: 'alpha',
+    };
+    const b = {
+      id: 2,
+      flags: 0,
+      mass: 100,
+      angle: 1,
+      valueCents: 2n,
+      points: createBody(50, 50, 1, 100),
+      name: 'b',
+    };
+    const header = { tick: 9, ackSeq: 3, selfId: 2, wallRadius: 1, tickCost: 0 };
+    const bytes = new Uint8Array(
+      assembleSnapshot(
+        header,
+        [encodeSnakeRecord(a, true), encodeSnakeRecord(b, false)],
+        null,
+        null,
+      ),
+    );
+    const d = decodeHeaderAndSnake(bytes, 2);
+    expect(d?.header.ackSeq).toBe(3);
+    expect(d?.snake?.valueCents).toBe(2n);
+    expect(d?.snake?.headX).toBe(50);
+  });
+
+  it('a head-only record is much smaller than a keyframe', () => {
+    const view = {
+      id: 1,
+      flags: 0,
+      mass: 2000,
+      angle: 0,
+      valueCents: 1n,
+      points: createBody(0, 0, 0, 2000),
+    };
+    expect(encodeSnakeRecord(view, false).byteLength).toBe(25);
+    expect(encodeSnakeRecord(view, true).byteLength).toBeGreaterThan(1000);
   });
 
   it('validates control messages', () => {
     expect(parseClientControl('not json')).toBeNull();
-    expect(parseClientControl('{"t":"hello","v":1,"name":"bob"}')).toEqual({
+    expect(parseClientControl('{"t":"hello","v":2,"name":"bob"}')).toEqual({
       t: 'hello',
-      v: 1,
+      v: 2,
       name: 'bob',
     });
-    expect(parseClientControl('{"t":"hello","v":1,"name":"bob","token":"x"}')).toBeNull();
+    expect(parseClientControl('{"t":"hello","v":1,"name":"bob"}')).toBeNull(); // old protocol refused
+    expect(parseClientControl('{"t":"hello","v":2,"name":"bob","token":"x"}')).toBeNull();
     expect(parseClientControl('{"t":"hello","v":999,"name":"bob"}')).toBeNull();
     expect(sanitizeName('  <script>  ')).toBe('script');
     expect(sanitizeName('a'.repeat(40))).toHaveLength(16);
+  });
+});
+
+describe('SOL/USD conversion', () => {
+  it('converts lamports to cents and back without ever overpaying', async () => {
+    const { lamportsToCentsFloor, centsToLamportsFloor, lamports, microUsdPerSol } =
+      await import('../src/index.js');
+    fc.assert(
+      fc.property(
+        fc.bigInt({ min: 0n, max: 10n ** 18n }),
+        fc.bigInt({ min: 1_000_000n, max: 10_000_000_000n }), // $1 .. $10,000 per SOL
+        (l, p) => {
+          const price = microUsdPerSol(p);
+          const c = lamportsToCentsFloor(lamports(l), price);
+          // Converting the credited cents back can never exceed what was deposited.
+          expect(centsToLamportsFloor(c, price) <= l).toBe(true);
+        },
+      ),
+    );
+    expect(lamportsToCentsFloor(lamports(1_000_000_000n), microUsdPerSol(150_000_000n))).toBe(
+      15000n,
+    );
+    expect(centsToLamportsFloor(cents(15000n), microUsdPerSol(150_000_000n))).toBe(1_000_000_000n);
   });
 });

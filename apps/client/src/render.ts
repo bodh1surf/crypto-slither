@@ -7,6 +7,7 @@ import {
   bodyRadiusForMass,
   cents,
   formatUsd,
+  skinByWire,
   type OrbView,
   type PelletView,
   type SnakeView,
@@ -135,7 +136,10 @@ export class Renderer {
     const n = pts.length >> 1;
     if (n === 0) return;
     const r = bodyRadiusForMass(sn.mass);
-    const hue = hueFor(sn.id);
+    const skin = skinByWire(sn.skin ?? 0);
+    // Classic uses a per-snake colour; other skins have fixed hues.
+    const hue = skin.hueA < 0 ? hueFor(sn.id) : skin.hueA;
+    const hueB = skin.hueB < 0 ? hue : skin.hueB;
     const prot = (sn.flags & SNAKE_FLAG.protected) !== 0;
     const alpha = prot
       ? 0.35 + 0.25 * Math.sin(s.now / 80)
@@ -160,6 +164,18 @@ export class Renderer {
     ctx.strokeStyle = `hsl(${hue} 75% 60%)`;
     ctx.lineWidth = r * 1.2;
     ctx.stroke();
+    if (skin.stripe > 0) {
+      // Stripes: every other run of `stripe` segments in the second hue.
+      ctx.strokeStyle = `hsl(${hueB} 80% 58%)`;
+      ctx.beginPath();
+      for (let i = skin.stripe; i < n - 1; i += skin.stripe * 2) {
+        ctx.moveTo(pts[i * 2] as number, pts[i * 2 + 1] as number);
+        for (let k = 1; k <= skin.stripe && i + k < n; k++) {
+          ctx.lineTo(pts[(i + k) * 2] as number, pts[(i + k) * 2 + 1] as number);
+        }
+      }
+      ctx.stroke();
+    }
 
     // Head and eyes.
     const hx = pts[0] as number;
@@ -183,6 +199,18 @@ export class Renderer {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+
+    // Cashout ring: only sent to players near this snake.
+    if ((sn.flags & SNAKE_FLAG.cashingOut) !== 0) {
+      ctx.strokeStyle = '#f5c542';
+      ctx.lineWidth = 4;
+      ctx.setLineDash([10, 8]);
+      ctx.lineDashOffset = -s.now / 30;
+      ctx.beginPath();
+      ctx.arc(hx, hy, r * 2.6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
 
     // Gross carried value above the snake, visible to everyone in view.
     ctx.font = 'bold 18px system-ui, sans-serif';
