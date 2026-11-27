@@ -21,7 +21,8 @@ export interface FinalizedTx {
 
 export type TxLookup =
   | { kind: 'finalized'; tx: FinalizedTx }
-  | { kind: 'failed'; error: string }
+  /** Landed with an on-chain error: no transfer happened, but the fee was still paid. */
+  | { kind: 'failed'; error: string; fee: bigint }
   | { kind: 'not_found' };
 
 export type SigStatus =
@@ -45,6 +46,10 @@ export interface Chain {
   getSignatureStatus(signature: string): Promise<SigStatus>;
   /** Network fee for a simple transfer, in lamports. */
   transferFee(): bigint;
+  /** Lamports an account with no data must keep to stay rent-exempt (it may drop to 0, nothing between). */
+  rentExemptMinimum(): Promise<bigint>;
+  /** Most recent finalized signatures that touched an address (newest first). */
+  recentSignatures(address: string, limit: number): Promise<string[]>;
 }
 
 export const BASE_FEE_LAMPORTS = 5000n;
@@ -61,7 +66,8 @@ export class RpcChain implements Chain {
       maxSupportedTransactionVersion: 0,
     });
     if (!tx || !tx.meta) return { kind: 'not_found' };
-    if (tx.meta.err) return { kind: 'failed', error: JSON.stringify(tx.meta.err) };
+    if (tx.meta.err)
+      return { kind: 'failed', error: JSON.stringify(tx.meta.err), fee: BigInt(tx.meta.fee) };
     const keys = tx.transaction.message.getAccountKeys({
       ...(tx.meta.loadedAddresses ? { accountKeysFromLookups: tx.meta.loadedAddresses } : {}),
     });
@@ -124,5 +130,20 @@ export class RpcChain implements Chain {
 
   transferFee(): bigint {
     return BASE_FEE_LAMPORTS;
+  }
+
+  private rentMin: bigint | null = null;
+  async rentExemptMinimum(): Promise<bigint> {
+    this.rentMin ??= BigInt(await this.conn.getMinimumBalanceForRentExemption(0));
+    return this.rentMin;
+  }
+
+  async recentSignatures(address: string, limit: number): Promise<string[]> {
+    const r = await this.conn.getSignaturesForAddress(
+      new PublicKey(address),
+      { limit },
+      'finalized',
+    );
+    return r.map((x) => x.signature);
   }
 }

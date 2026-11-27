@@ -273,6 +273,44 @@ describe('outbox and custody', () => {
     ).toBe(1);
   });
 
+  it('never sweeps SOL it has not recorded (missed webhook): backfills, credits, then sweeps', async () => {
+    const a = await newAccount();
+    const { address } = await deposits.getOrCreateAddress(a);
+    await deposits.processSignature(chain.deposit(address, 30_000_000n)); // webhook delivered
+    chain.deposit(address, 50_000_000n); // webhook never arrives
+    const custody = new Custody({
+      db,
+      chain,
+      keystore,
+      price: priceFeed,
+      alerts,
+      log: silentLog,
+      cfg: {
+        sweepThresholdLamports: 20_000_000n,
+        hotMaxLiabilityBps: 2000n,
+        coldAddress: undefined,
+      },
+      backfill: (sigs) => deposits.enqueueSignatures(sigs),
+      unrecordedAlertMs: 0,
+    });
+    const sweeps = async () =>
+      (
+        await db.query<{ amount_lamports: bigint }>(
+          `SELECT amount_lamports FROM chain_transfers WHERE from_address = $1`,
+          [address],
+        )
+      ).rows;
+    await custody.run();
+    expect(await sweeps()).toHaveLength(0); // the unrecorded 0.05 SOL is not moved
+    expect(alerts.raised.some((x) => x.kind === 'deposit_unrecorded' && x.key === address)).toBe(
+      true,
+    );
+    await deposits.processPending(); // the backfilled signature is credited
+    expect(await playerBalanceCents(db, a)).toBe(450n + 750n);
+    await custody.run();
+    expect((await sweeps()).map((r) => r.amount_lamports)).toEqual([80_000_000n - 5000n]);
+  });
+
   it('after a crash between sign and broadcast, rebroadcasts the same bytes, never a new tx', async () => {
     const address = await fundedAddress(LAMPORTS_PER_SOL);
     await makeCustody().run();
@@ -338,23 +376,33 @@ describe('outbox and custody', () => {
     expect(chain.landed).toHaveLength(1);
   });
 
-  it('an on-chain failure marks the transfer failed, alerts, and posts nothing', async () => {
+  it('an on-chain failure marks the transfer failed, alerts, and books only the fee it cost', async () => {
     const address = await fundedAddress(LAMPORTS_PER_SOL);
     await makeCustody().run();
     chain.mode = 'fail';
     const outbox = makeOutbox();
     const hotBefore = await balanceOf(db, L.hot);
+    const custodyBefore = await balanceOf(db, L.custodyDeposits);
+    const feesBefore = await balanceOf(db, L.networkFees);
     await outbox.process();
     await outbox.process();
+    await outbox.process(); // a failed row is never processed (or booked) again
+    chain.mode = 'land';
     const row = (
-      await db.query<{ status: string }>(
-        `SELECT status FROM chain_transfers WHERE from_address = $1`,
+      await db.query<{ status: string; fee_lamports: bigint }>(
+        `SELECT status, fee_lamports FROM chain_transfers WHERE from_address = $1`,
         [address],
       )
     ).rows[0]!;
     expect(row.status).toBe('failed');
+    expect(row.fee_lamports).toBe(5000n);
     expect(alerts.raised.some((a) => a.kind === 'transfer_failed')).toBe(true);
-    expect(await balanceOf(db, L.hot)).toBe(hotBefore);
+    expect(await balanceOf(db, L.hot)).toBe(hotBefore); // nothing arrived
+    // The deposit address paid the fee on chain, and the books say so.
+    expect(await chain.getBalance(address)).toBe(LAMPORTS_PER_SOL - 5000n);
+    expect(await balanceOf(db, L.custodyDeposits)).toBe(custodyBefore - 5000n);
+    expect(await balanceOf(db, L.networkFees)).toBe(feesBefore + 5000n);
+    expect((await trialBalance(db))['SOL']).toBe(0n);
   });
 
   it('moves hot funds above 20% of liabilities to cold, or alerts if no cold wallet is set', async () => {

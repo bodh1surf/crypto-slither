@@ -12,6 +12,7 @@ export type AlertKind =
   | 'hot_drain'
   | 'transfer_failed'
   | 'deposit_stuck'
+  | 'deposit_unrecorded'
   | 'book_chain_mismatch'
   | 'helius_registration_failed'
   | 'below_minimum_deposit'

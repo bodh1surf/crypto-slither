@@ -30,11 +30,18 @@ export interface CustodyConfig {
   coldAddress: string | undefined;
 }
 
-/** Ledger postings for each kind of finalized transfer. Fee is paid by the source. */
-export function custodyPostings(row: TransferRow, fee: bigint): PostingInput[] {
+/**
+ * Ledger postings for each kind of finalized transfer. Fee is paid by the source.
+ * `failed`: the transfer landed with an on-chain error, so only the fee left the source.
+ */
+export function custodyPostings(row: TransferRow, fee: bigint, failed = false): PostingInput[] {
   const amt = row.amount_lamports;
   const feeLegs: PostingInput[] =
     fee > 0n ? [{ code: L.networkFees, currency: 'SOL', amount: fee }] : [];
+  if (failed) {
+    const source = row.kind === 'sweep_to_hot' ? L.custodyDeposits : L.hot;
+    return fee > 0n ? [...feeLegs, { code: source, currency: 'SOL', amount: -fee }] : [];
+  }
   switch (row.kind) {
     case 'sweep_to_hot':
       return [
@@ -84,6 +91,8 @@ export interface ReservesView {
 
 export class Custody {
   private lastHotChain: bigint | null = null;
+  /** Deposit addresses holding SOL we have not recorded, and since when. */
+  private readonly unrecordedSince = new Map<string, number>();
 
   constructor(
     private readonly d: {
@@ -94,6 +103,11 @@ export class Custody {
       alerts: AlertSink;
       log: Logger;
       cfg: CustodyConfig;
+      /** Queue signatures for deposit processing (missed-webhook backfill). */
+      backfill?: (signatures: string[]) => Promise<void>;
+      /** Alert when an address still holds unrecorded SOL after this long. Default 10 minutes. */
+      unrecordedAlertMs?: number;
+      now?: () => number;
     },
   ) {}
 
@@ -145,6 +159,13 @@ export class Custody {
     const fee = this.d.chain.transferFee();
     for (const { address } of addrs.rows) {
       const bal = await this.d.chain.getBalance(address);
+      // Never move SOL we have not recorded as a deposit: it would leave the address
+      // uncredited (a missed webhook). Look its signatures up and wait for the credit.
+      if (bal > (await this.bookedAt(address))) {
+        await this.onUnrecorded(address, bal);
+        continue;
+      }
+      this.unrecordedSince.delete(address);
       if (bal < this.d.cfg.sweepThresholdLamports || bal <= fee) continue;
       const amount = bal - fee; // empty the address; the source pays the fee
       const correlationId = randomUUID();
@@ -158,6 +179,44 @@ export class Custody {
       });
       if (added)
         this.d.log.info({ correlationId, address, lamports: amount.toString() }, 'sweep enqueued');
+    }
+  }
+
+  /**
+   * Lamports the books expect at a deposit address: every recorded deposit (credited,
+   * price-pending or below the minimum) minus what sweeps took out (amount + fee when
+   * settled; just the fee when a sweep failed on chain).
+   */
+  private async bookedAt(address: string): Promise<bigint> {
+    const r = await this.d.db.query<{ booked: bigint }>(
+      `SELECT ((SELECT COALESCE(sum(amount_lamports), 0) FROM deposits WHERE address = $1)
+             - (SELECT COALESCE(sum(CASE WHEN status = 'settled' THEN amount_lamports ELSE 0 END
+                                    + COALESCE(fee_lamports, 0)), 0)
+                  FROM chain_transfers
+                 WHERE from_address = $1 AND kind = 'sweep_to_hot' AND status IN ('settled', 'failed'))
+             )::NUMERIC(30,0) AS booked`,
+      [address],
+    );
+    return r.rows[0]?.booked ?? 0n;
+  }
+
+  private async onUnrecorded(address: string, chainLamports: bigint): Promise<void> {
+    const now = (this.d.now ?? Date.now)();
+    const since = this.unrecordedSince.get(address) ?? now;
+    this.unrecordedSince.set(address, since);
+    if (this.d.backfill) {
+      try {
+        await this.d.backfill(await this.d.chain.recentSignatures(address, 50));
+      } catch (err) {
+        this.d.log.warn({ address, err: (err as Error).message }, 'deposit backfill failed');
+      }
+    }
+    if (now - since >= (this.d.unrecordedAlertMs ?? 600_000)) {
+      this.d.alerts.raise('deposit_unrecorded', address, {
+        chainLamports,
+        bookedLamports: await this.bookedAt(address),
+        sinceMs: now - since,
+      });
     }
   }
 
@@ -178,8 +237,10 @@ export class Custody {
       `SELECT 1 FROM chain_transfers WHERE kind = 'hot_to_cold' AND status IN ('pending','signed','broadcast','confirmed')`,
     );
     if (open.rowCount) return;
-    // Move enough to bring the hot wallet down to 80% of the cap.
-    const target = mulDivFloor(capLamports, 8n, 10n);
+    // Move enough to bring the hot wallet down to 80% of the cap, never below its rent reserve.
+    const rent = await this.d.chain.rentExemptMinimum();
+    const eighty = mulDivFloor(capLamports, 8n, 10n);
+    const target = eighty > rent ? eighty : rent;
     const amount = hot - target - this.d.chain.transferFee();
     if (amount <= 0n) return;
     const correlationId = randomUUID();

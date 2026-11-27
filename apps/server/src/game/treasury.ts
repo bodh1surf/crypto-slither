@@ -22,6 +22,7 @@ import {
   renameSync,
   writeSync,
 } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import type { EntryRejectReason, UsdCents } from '@arena/shared';
 import { acceptedTermsVersion } from '../auth/accounts.js';
@@ -50,7 +51,25 @@ export type SettlementEvent =
       tick: number;
       snakeId: number;
     }
-  | { kind: 'orb_expired'; key: string; correlationId: string; amount: string; tick: number };
+  | {
+      kind: 'orb_expired';
+      key: string;
+      correlationId: string;
+      amount: string;
+      tick: number;
+      /** The orbs that expired, so a crash restore never brings them back. */
+      orbIds?: number[];
+    };
+
+/** Where an event sits in a process's journal: set by the treasury when it is journaled. */
+export interface JournalStamp {
+  /** One id per server process. */
+  run?: string;
+  /** 1, 2, 3, ... within the run. */
+  seq?: number;
+}
+
+export type JournaledEvent = SettlementEvent & JournalStamp;
 
 export type EntryResult = { ok: true; entryKey: string } | { ok: false; reason: EntryRejectReason };
 
@@ -62,6 +81,10 @@ export interface Treasury {
   /** Value recorded but not yet confirmed in the ledger. */
   pendingTotal(): bigint;
   flush(): Promise<void>;
+  /** This process's journal position: saved with arena state so a restore knows what came after. */
+  position(): { run: string; seq: number };
+  /** Events replayed at boot from the previous process's journal. */
+  previous(): readonly JournaledEvent[];
 }
 
 /** Play-value arenas (no database): stakes are free, nothing is posted. */
@@ -70,6 +93,8 @@ export const playTreasury: Treasury = {
   record: () => {},
   pendingTotal: () => 0n,
   flush: () => Promise.resolve(),
+  position: () => ({ run: 'play', seq: 0 }),
+  previous: () => [],
 };
 
 export function settlementPostings(ev: SettlementEvent): PostingInput[] {
@@ -112,6 +137,9 @@ export class LedgerTreasury implements Treasury {
   private fd: number;
   private draining: Promise<void> | null = null;
   private retryTimer: NodeJS.Timeout | null = null;
+  private readonly runId = randomUUID();
+  private seq = 0;
+  private replayed: JournaledEvent[] = [];
 
   constructor(
     private readonly db: Db,
@@ -128,11 +156,14 @@ export class LedgerTreasury implements Treasury {
     if (!existsSync(this.journalPath)) return 0;
     const lines = readFileSync(this.journalPath, 'utf8').split('\n').filter(Boolean);
     let n = 0;
+    const replayed: JournaledEvent[] = [];
     for (const line of lines) {
-      const ev = JSON.parse(line) as SettlementEvent;
+      const ev = JSON.parse(line) as JournaledEvent;
       await this.post(ev);
+      replayed.push(ev);
       n++;
     }
+    this.replayed = replayed;
     // Everything in the old journal is now in the ledger; start a fresh one.
     closeSync(this.fd);
     if (lines.length > 0) renameSync(this.journalPath, `${this.journalPath}.${Date.now()}.done`);
@@ -172,8 +203,9 @@ export class LedgerTreasury implements Treasury {
     }
   }
 
-  record(ev: SettlementEvent): void {
-    settlementPostings(ev); // validate before journaling
+  record(event: SettlementEvent): void {
+    settlementPostings(event); // validate before journaling
+    const ev: JournaledEvent = { ...event, run: this.runId, seq: ++this.seq };
     writeSync(this.fd, `${JSON.stringify(ev)}\n`);
     fsyncSync(this.fd);
     this.queue.push(ev);
@@ -191,6 +223,14 @@ export class LedgerTreasury implements Treasury {
 
   pendingTotal(): bigint {
     return this.queue.reduce((s, e) => s + eventAmount(e), 0n);
+  }
+
+  position(): { run: string; seq: number } {
+    return { run: this.runId, seq: this.seq };
+  }
+
+  previous(): readonly JournaledEvent[] {
+    return this.replayed;
   }
 
   private async post(ev: SettlementEvent): Promise<void> {

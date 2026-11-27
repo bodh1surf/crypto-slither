@@ -44,6 +44,8 @@ async function main(): Promise<void> {
     ...(flags.tier100 ? [TIERS.usd100] : []),
   ];
   const replays = new Map<string, FileReplay>();
+  // Bound once each arena's state store exists (paid arenas only).
+  const stateSavers = new Map<string, () => void>();
   const makeArena = (tier: Tier, i: number): Arena => {
     const replay =
       i === 0
@@ -68,6 +70,7 @@ async function main(): Promise<void> {
                 cashedOut: info.cashedOut,
               }),
             onSuspicious: (kind, details) => bank?.alerts.raise('suspicious_play', kind, details),
+            saveState: () => stateSavers.get(tier.id)?.(),
           }
         : {}),
     });
@@ -75,7 +78,10 @@ async function main(): Promise<void> {
   const arenas = enabledTiers.map(makeArena);
   const arena = arenas[0] as Arena;
   const states = bank
-    ? arenas.map((a) => ({ a, store: new ArenaStateStore(config.ARENA_STATE_DIR, a.tier.id) }))
+    ? arenas.map((a) => ({
+        a,
+        store: new ArenaStateStore(config.ARENA_STATE_DIR, a.tier.id, bank.treasuryFor(a.tier.id)),
+      }))
     : [];
   if (bank) {
     for (const { a, store } of states) {
@@ -84,6 +90,7 @@ async function main(): Promise<void> {
         { tier: a.tier.id, orbsCents: r.orbsCents.toString(), crashRefunds: r.crashRefunds },
         'arena state restored',
       );
+      stateSavers.set(a.tier.id, () => store.save(a, false));
     }
     bank.watchArenas(arenas);
   }

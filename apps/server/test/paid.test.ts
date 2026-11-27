@@ -108,22 +108,25 @@ async function newAccount(fundCents = 0n, terms = true): Promise<bigint> {
   return id;
 }
 
-function setup() {
+/** `journal` and `stateDir` let two "processes" share a money journal and a state file. */
+function setup(opts: { journal?: string; stateDir?: string } = {}) {
   const treasury = new LedgerTreasury(
     db,
-    join(dir, `${randomUUID()}.ndjson`),
+    opts.journal ?? join(dir, `${randomUUID()}.ndjson`),
     TERMS_VERSION,
     silentLog,
   );
   const alerts = new LogAlertSink(silentLog, undefined, 0);
   const sessions = new SessionManager();
-  const arena = new Arena({
+  const store = opts.stateDir ? new ArenaStateStore(opts.stateDir, 'usd1', treasury) : null;
+  const arena: Arena = new Arena({
     id: 'usd1',
     seed: 5,
     log: silentLog,
     paid: true,
     treasury,
     onSuspicious: (k, d) => alerts.raise('suspicious_play', k, d),
+    ...(store ? { saveState: () => store.save(arena, false) } : {}),
   });
   const join_ = (accountId: bigint | null): { player: Player; conn: FakeConn } => {
     const conn = new FakeConn();
@@ -136,7 +139,7 @@ function setup() {
     arena.join(player, false);
     return { player, conn };
   };
-  return { arena, treasury, alerts, join: join_ };
+  return { arena, treasury, alerts, store, join: join_ };
 }
 
 async function enter(arena: Arena, player: Player): Promise<Snake> {
@@ -329,6 +332,64 @@ describe('cashout', () => {
       new ArenaStateStore(stateDir, 'usd1').restore(three.arena, three.treasury).crashRefunds,
     ).toBe(0);
     expect(await playerBalanceCents(db, a)).toBe(100n);
+  });
+
+  it('a crash right after a cashout never refunds the cashed-out value again', async () => {
+    const shared = {
+      journal: join(dir, `${randomUUID()}.ndjson`),
+      stateDir: join(dir, randomUUID()),
+    };
+    const one = setup(shared);
+    const a = await newAccount(100n);
+    const b = await newAccount(100n);
+    const pa = one.join(a);
+    const sa = await enter(one.arena, pa.player);
+    sa.value = 800n as typeof sa.value; // collected gold, funded in the ledger below
+    await tx(db, (t) =>
+      postEntry(t, {
+        kind: 'test_inplay',
+        correlationId: randomUUID(),
+        postings: [
+          { code: L.fxUsd, currency: 'USD', amount: 700n },
+          { code: L.inPlay, currency: 'USD', amount: -700n },
+        ],
+      }),
+    );
+    one.store?.save(one.arena, false); // the periodic save: a holds 800
+    // b enters after the periodic save; the post-entry save must still cover its stake.
+    await enter(one.arena, one.join(b).player);
+    one.arena.control(pa.player, { t: 'cashout' });
+    for (let i = 0; i < CASHOUT_TICKS; i++) one.arena.tick();
+    expect(last(pa.conn, 'cashedOut')?.netCents).toBe('720');
+    await one.treasury.flush();
+    // "Crash": no clean save. The next process replays the journal, then restores.
+    const two = setup(shared);
+    await two.treasury.recover();
+    const r = two.store!.restore(two.arena, two.treasury);
+    expect(r.crashRefunds).toBe(1); // b only
+    await two.treasury.flush();
+    expect(await playerBalanceCents(db, a)).toBe(720n); // the cashout, not 720 + 800
+    expect(await playerBalanceCents(db, b)).toBe(100n); // stake back, no fee
+  });
+
+  it('a crash restore does not bring back gold whose expiry was already booked', async () => {
+    const shared = {
+      journal: join(dir, `${randomUUID()}.ndjson`),
+      stateDir: join(dir, randomUUID()),
+    };
+    const one = setup(shared);
+    const a = await newAccount(100n);
+    const sn = await enter(one.arena, one.join(a).player);
+    sn.protectedUntil = 0;
+    sn.motion.points = createBody(one.arena.wall.radius + 50, 0, 0, 100);
+    one.arena.tick(); // dies: 100 spills as gold
+    one.store?.save(one.arena, false); // periodic save: the gold is on the ground
+    for (let i = 0; i < ORB_LIFETIME_TICKS + 1; i++) one.arena.tick(); // expires, journaled
+    await one.treasury.flush();
+    const two = setup(shared);
+    await two.treasury.recover();
+    expect(two.store!.restore(two.arena, two.treasury).orbsCents).toBe(0n);
+    expect(two.arena.audit().inOrbs).toBe(0n);
   });
 
   it('the money journal is replayed on boot, and replays never double-post', async () => {
@@ -538,6 +599,51 @@ describe('withdrawals', () => {
     expect(await status()).toBe('failed');
     expect(await playerBalanceCents(db, a)).toBe(1500n);
     expect((await trialBalance(db))['SOL']).toBe(0n);
+  });
+
+  it('signs only what the hot wallet can pay after in-flight sends and its rent reserve', async () => {
+    const ob = outbox();
+    await ob.process(); // settle anything earlier tests left
+    await ob.process();
+    const parked = chain.balances.get(hotAddress) ?? 0n;
+    const a = await newAccount(30_000n); // $300 = 2 SOL
+    const sent = LAMPORTS_PER_SOL - 5000n; // each $150 withdrawal sends 1 SOL minus the fee
+    // Enough for one withdrawal plus the rent reserve, not for two.
+    chain.balances.set(hotAddress, LAMPORTS_PER_SOL + chain.rentMin + 1000n);
+    const req = () =>
+      svc().request(
+        a,
+        { amountCents: 15_000n, toAddress: dest(), clientKey: randomUUID() },
+        '127.0.0.1',
+      );
+    const [r1, r2] = [await req(), await req()];
+    const statusOf = async (r: Awaited<ReturnType<typeof req>>) =>
+      (
+        await db.query<{ status: string }>(
+          `SELECT t.status FROM withdrawals w JOIN chain_transfers t ON t.id = w.transfer_id WHERE w.id = $1`,
+          [r.ok ? r.id : '0'],
+        )
+      ).rows[0]?.status;
+    alerts.raised.length = 0;
+    chain.mode = 'drop'; // the first send is in flight: not yet visible in the balance
+    await ob.process();
+    chain.mode = 'land';
+    expect(await statusOf(r1)).toBe('broadcast');
+    expect(await statusOf(r2)).toBe('pending'); // waits instead of failing on chain
+    expect(alerts.raised.some((x) => x.kind === 'hot_insufficient')).toBe(true);
+    // The first lands. What is left is below one send plus the rent reserve, so the second still waits.
+    await ob.process();
+    await ob.process();
+    expect(await statusOf(r1)).toBe('settled');
+    expect(chain.balances.get(hotAddress)).toBe(chain.rentMin + 1000n);
+    expect(await statusOf(r2)).toBe('pending');
+    // A top-up from cold lets it through.
+    chain.balances.set(hotAddress, (chain.balances.get(hotAddress) ?? 0n) + sent + 5000n);
+    await ob.process();
+    await ob.process();
+    expect(await statusOf(r2)).toBe('settled');
+    expect(chain.balances.get(hotAddress)).toBe(chain.rentMin + 1000n);
+    chain.balances.set(hotAddress, parked);
   });
 });
 

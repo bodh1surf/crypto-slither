@@ -198,6 +198,7 @@ export async function startBank(
       hotMaxLiabilityBps: config.HOT_WALLET_MAX_LIABILITY_BPS,
       coldAddress: config.COLD_WALLET_ADDRESS,
     },
+    backfill: (signatures) => deposits.enqueueSignatures(signatures),
   });
   log.info({ hotWallet: custody.hotAddress, cluster: config.SOLANA_CLUSTER }, 'custody ready');
 

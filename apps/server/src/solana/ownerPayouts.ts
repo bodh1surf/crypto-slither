@@ -19,7 +19,7 @@ import {
   lamportsToCentsFloor,
   mulDivFloor,
 } from '@arena/shared';
-import { tx, type Db } from '../db/db.js';
+import { tx, type Db, type Queryable } from '../db/db.js';
 import { L, balanceOf, postEntry, reservesSnapshot } from '../ledger/ledger.js';
 import type { Logger } from '../logger.js';
 import type { PriceFeed } from '../price/price.js';
@@ -41,53 +41,70 @@ export type DrawResult =
     };
 
 export class OwnerPayouts {
+  private running = false;
+
   constructor(
     private readonly d: { db: Db; price: PriceFeed; log: Logger; cfg: OwnerPayoutConfig },
   ) {}
 
   /** Revenue earned minus revenue already paid out, in cents. */
-  async available(): Promise<bigint> {
+  async available(q: Queryable = this.d.db): Promise<bigint> {
     const earned =
-      -(await balanceOf(this.d.db, L.rake)) -
-      (await balanceOf(this.d.db, L.expiredGold)) -
-      (await balanceOf(this.d.db, L.cosmetics));
-    const drawn = await balanceOf(this.d.db, L.ownerDraws);
+      -(await balanceOf(q, L.rake)) -
+      (await balanceOf(q, L.expiredGold)) -
+      (await balanceOf(q, L.cosmetics));
+    const drawn = await balanceOf(q, L.ownerDraws);
     return earned - drawn;
   }
 
+  /**
+   * One payout pass. Never two at once: passes in this process are serialised, and every
+   * check (nothing in flight, revenue available, reserves headroom) runs inside the same
+   * SERIALIZABLE transaction that books the draw, so even two processes cannot both draw.
+   */
   async run(): Promise<DrawResult> {
-    const { cfg } = this.d;
-    const open = await this.d.db.query(
-      `SELECT 1 FROM chain_transfers WHERE kind = 'owner_draw' AND status IN ('pending','signed','broadcast','confirmed')`,
-    );
-    if (open.rowCount) return { drawn: false, reason: 'in_flight' };
-    const q = this.d.price.fresh();
-    if (!q) return { drawn: false, reason: 'price_stale' };
+    if (this.running) return { drawn: false, reason: 'in_flight' };
+    this.running = true;
+    try {
+      return await this.runOnce();
+    } finally {
+      this.running = false;
+    }
+  }
 
-    const available = await this.available();
-    if (available <= 0n) return { drawn: false, reason: 'nothing_available' };
-    const r = await reservesSnapshot(this.d.db);
-    const cashUsd = lamportsToCentsFloor(
-      lamports(r.cashLamports > 0n ? r.cashLamports : 0n),
-      q.price,
-    );
-    const owedUsd =
-      r.liabilitiesCents +
-      lamportsToCentsFloor(
-        lamports(r.liabilitiesLamports > 0n ? r.liabilitiesLamports : 0n),
+  private async runOnce(): Promise<DrawResult> {
+    const { cfg } = this.d;
+    const correlationId = randomUUID();
+    const res = await tx(this.d.db, async (t): Promise<DrawResult> => {
+      const open = await t.query(
+        `SELECT 1 FROM chain_transfers WHERE kind = 'owner_draw' AND status IN ('pending','signed','broadcast','confirmed')`,
+      );
+      if (open.rowCount) return { drawn: false, reason: 'in_flight' };
+      const q = this.d.price.fresh();
+      if (!q) return { drawn: false, reason: 'price_stale' };
+
+      const available = await this.available(t);
+      if (available <= 0n) return { drawn: false, reason: 'nothing_available' };
+      const r = await reservesSnapshot(t);
+      const cashUsd = lamportsToCentsFloor(
+        lamports(r.cashLamports > 0n ? r.cashLamports : 0n),
         q.price,
       );
-    // Round the required reserve UP so the floor never lets reserves dip below the target.
-    const required = mulDivFloor(owedUsd, cfg.reserveBps, 10000n) + 1n;
-    const headroom = cashUsd - required;
-    const amount = available < headroom ? available : headroom;
-    if (amount <= 0n) return { drawn: false, reason: 'reserves' };
-    if (amount < cfg.minCents) return { drawn: false, reason: 'below_minimum' };
-    const lam = centsToLamportsFloor(cents(amount), q.price);
-    if (lam <= 0n) return { drawn: false, reason: 'below_minimum' };
+      const owedUsd =
+        r.liabilitiesCents +
+        lamportsToCentsFloor(
+          lamports(r.liabilitiesLamports > 0n ? r.liabilitiesLamports : 0n),
+          q.price,
+        );
+      // Round the required reserve UP so the floor never lets reserves dip below the target.
+      const required = mulDivFloor(owedUsd, cfg.reserveBps, 10000n) + 1n;
+      const headroom = cashUsd - required;
+      const amount = available < headroom ? available : headroom;
+      if (amount <= 0n) return { drawn: false, reason: 'reserves' };
+      if (amount < cfg.minCents) return { drawn: false, reason: 'below_minimum' };
+      const lam = centsToLamportsFloor(cents(amount), q.price);
+      if (lam <= 0n) return { drawn: false, reason: 'below_minimum' };
 
-    const correlationId = randomUUID();
-    await tx(this.d.db, async (t) => {
       await postEntry(t, {
         kind: 'owner_draw',
         correlationId,
@@ -114,18 +131,19 @@ export class OwnerPayouts {
         to: cfg.address,
         lamports: lam,
       });
+      this.d.log.info(
+        {
+          correlationId,
+          cents: amount.toString(),
+          lamports: lam.toString(),
+          priceMicroUsd: q.price.toString(),
+          to: cfg.address,
+        },
+        'owner payout queued (conversion)',
+      );
+      return { drawn: true, cents: amount, lamports: lam, correlationId };
     });
-    this.d.log.info(
-      {
-        correlationId,
-        cents: amount.toString(),
-        lamports: lam.toString(),
-        priceMicroUsd: q.price.toString(),
-        to: cfg.address,
-      },
-      'owner payout queued (conversion)',
-    );
-    return { drawn: true, cents: amount, lamports: lam, correlationId };
+    return res;
   }
 
   /** Outbox hook: an owner payout that can never be sent is reversed. */

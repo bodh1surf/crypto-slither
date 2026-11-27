@@ -30,6 +30,16 @@ export class FakeChain implements Chain {
   readonly sent: string[] = [];
   readonly landed: string[] = [];
   fee = 5000n;
+  /** Solana's rent-exempt minimum for a 0-byte account. */
+  rentMin = 890_880n;
+  /** Signatures per address, newest last (for recentSignatures). */
+  readonly history = new Map<string, string[]>();
+
+  private touch(address: string, signature: string): void {
+    const h = this.history.get(address) ?? [];
+    h.push(signature);
+    this.history.set(address, h);
+  }
 
   static sig(): string {
     return bs58.encode(randomBytes(64));
@@ -43,6 +53,7 @@ export class FakeChain implements Chain {
   ): string {
     const s = FakeChain.sig();
     this.balances.set(to, (this.balances.get(to) ?? 0n) + lamports);
+    this.touch(to, s);
     this.txs.set(s, {
       ok: true,
       tx: {
@@ -61,7 +72,9 @@ export class FakeChain implements Chain {
     const t = this.txs.get(signature);
     if (!t) return Promise.resolve({ kind: 'not_found' });
     return Promise.resolve(
-      t.ok ? { kind: 'finalized', tx: t.tx } : { kind: 'failed', error: 'InstructionError' },
+      t.ok
+        ? { kind: 'finalized', tx: t.tx }
+        : { kind: 'failed', error: 'InstructionError', fee: t.tx.fee },
     );
   }
 
@@ -100,12 +113,18 @@ export class FakeChain implements Chain {
       this.balances.set(p.to, (this.balances.get(p.to) ?? 0n) + p.lamports);
       deltas.set(p.from, -(p.lamports + this.fee));
       deltas.set(p.to, p.lamports);
+    } else {
+      // 'fail': lands with an on-chain error. Nothing moves, but the fee payer still pays.
+      this.balances.set(p.from, (this.balances.get(p.from) ?? 0n) - this.fee);
+      deltas.set(p.from, -this.fee);
     }
     this.txs.set(signature, {
       ok: this.mode === 'land',
       tx: { slot: this.height, fee: this.fee, deltas },
     });
     this.landed.push(signature);
+    this.touch(p.from, signature);
+    this.touch(p.to, signature);
     return Promise.resolve();
   }
 
@@ -121,5 +140,13 @@ export class FakeChain implements Chain {
 
   transferFee(): bigint {
     return this.fee;
+  }
+
+  rentExemptMinimum(): Promise<bigint> {
+    return Promise.resolve(this.rentMin);
+  }
+
+  recentSignatures(address: string, limit: number): Promise<string[]> {
+    return Promise.resolve([...(this.history.get(address) ?? [])].reverse().slice(0, limit));
   }
 }

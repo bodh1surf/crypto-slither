@@ -154,6 +154,26 @@ describe('owner payouts', () => {
     expect(await service().available()).toBe(before);
     expect(await balanceOf(db, L.ownerDrawPending)).toBe(0n);
   });
+
+  it('two passes at once, in one process or in two, queue exactly one payout', async () => {
+    const ob = outbox();
+    await ob.process(); // settle anything earlier tests left
+    await ob.process();
+    await fundHot(20n * LAMPORTS_PER_SOL);
+    await earnRake(50_000n);
+    const svc = service();
+    const same = await Promise.all([svc.run(), svc.run()]); // one process
+    expect(same.filter((r) => r.drawn)).toHaveLength(1);
+    await ob.process();
+    await ob.process();
+    await earnRake(50_000n);
+    const two = await Promise.all([service().run(), service().run()]); // two processes
+    expect(two.filter((r) => r.drawn)).toHaveLength(1);
+    expect(two.find((r) => !r.drawn)).toMatchObject({ reason: 'in_flight' });
+    await ob.process();
+    await ob.process();
+    expect(await balanceOf(db, L.ownerDrawPending)).toBe(0n);
+  });
 });
 
 describe('mainnet operator guard', () => {

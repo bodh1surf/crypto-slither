@@ -3,35 +3,54 @@
  *   - gold on the ground (it stays in play, so it is restored, not taken)
  *   - after a crash, the snakes alive at the last snapshot, which are then
  *     refunded in full as a server fault.
- * Written every few seconds (atomic tmp + rename) and once more, marked
- * clean, at graceful shutdown. Value that moved between the last snapshot and
- * a crash is caught by the book-vs-game reconciliation alert for human review.
+ *
+ * Written every few seconds (atomic tmp + rename), right after each paid entry,
+ * right before cashouts are journaled, and once more, marked clean, at graceful
+ * shutdown.
+ *
+ * Each snapshot records the money journal's position (run id + sequence). On a
+ * crash restore, events the previous process journaled AFTER the snapshot are
+ * applied to it, so value is never paid twice:
+ *   - a journaled cashout or fault refund is subtracted from that snake's refund
+ *   - orbs whose expiry was journaled are not restored (their value is the house's)
+ * Value that moved only inside the arena between the snapshot and the crash
+ * (deaths, pickups) is caught by the book-vs-game reconciliation alert.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Arena } from './arena.js';
-import type { Treasury } from './treasury.js';
+import type { JournaledEvent, Treasury } from './treasury.js';
 
 export interface ArenaStateFile {
-  v: 1;
+  v: 1 | 2;
   writtenAt: number;
   clean: boolean;
-  orbs: ReturnType<Arena['exportOrbs']>;
+  /** Journal position at the time of the snapshot (v2). */
+  run?: string;
+  seq?: number;
+  orbs: (Omit<ReturnType<Arena['exportOrbs']>[number], 'id'> & { id?: number })[];
   snakes: { snakeId: number; accountId: string; valueCents: string }[];
 }
 
 export class ArenaStateStore {
   private readonly path: string;
-  constructor(dir: string, arenaId: string) {
+  constructor(
+    dir: string,
+    arenaId: string,
+    /** The arena's treasury, whose journal position is saved with each snapshot. */
+    private readonly treasury?: Treasury,
+  ) {
     mkdirSync(dir, { recursive: true });
     this.path = join(dir, `${arenaId}.json`);
   }
 
   save(arena: Arena, clean: boolean): void {
+    const pos = this.treasury?.position();
     const state: ArenaStateFile = {
-      v: 1,
+      v: 2,
       writtenAt: Date.now(),
       clean,
+      ...(pos ? { run: pos.run, seq: pos.seq } : {}),
       orbs: arena.exportOrbs(),
       snakes: clean
         ? []
@@ -48,14 +67,31 @@ export class ArenaStateStore {
     renameSync(tmp, this.path);
   }
 
-  /** Restore gold and, after a crash, refund the snakes from the last snapshot. */
+  /**
+   * Restore gold and, after a crash, refund the snakes from the last snapshot.
+   * Call after `treasury.recover()`, so the previous process's journal is known.
+   */
   restore(arena: Arena, treasury: Treasury): { orbsCents: bigint; crashRefunds: number } {
     if (!existsSync(this.path)) return { orbsCents: 0n, crashRefunds: 0 };
     const s = JSON.parse(readFileSync(this.path, 'utf8')) as ArenaStateFile;
-    const orbsCents = arena.restoreOrbs(s.orbs);
+    const later = s.clean ? [] : eventsAfter(s, treasury.previous());
+    const expired = new Set<number>();
+    const paid = new Map<number, bigint>();
+    for (const ev of later) {
+      if (ev.kind === 'orb_expired') for (const id of ev.orbIds ?? []) expired.add(id);
+      else if (ev.kind === 'cashout')
+        paid.set(ev.snakeId, (paid.get(ev.snakeId) ?? 0n) + BigInt(ev.gross));
+      else if (ev.snakeId !== 0)
+        paid.set(ev.snakeId, (paid.get(ev.snakeId) ?? 0n) + BigInt(ev.amount));
+    }
+    const orbsCents = arena.restoreOrbs(
+      s.orbs.filter((o) => o.id === undefined || !expired.has(o.id)),
+    );
     let crashRefunds = 0;
     if (!s.clean) {
       for (const sn of s.snakes) {
+        const amount = BigInt(sn.valueCents) - (paid.get(sn.snakeId) ?? 0n);
+        if (amount <= 0n) continue; // already paid out through the journal
         const correlationId = `${s.writtenAt}-${sn.snakeId}`;
         treasury.record({
           kind: 'fault_refund',
@@ -63,7 +99,7 @@ export class ArenaStateStore {
           key: `crash:${s.writtenAt}:${sn.snakeId}`,
           correlationId: cryptoUuidFrom(correlationId),
           accountId: sn.accountId,
-          amount: sn.valueCents,
+          amount: amount.toString(),
           tick: 0,
           snakeId: sn.snakeId,
         });
@@ -73,6 +109,13 @@ export class ArenaStateStore {
     this.save(arena, true);
     return { orbsCents, crashRefunds };
   }
+}
+
+/** Events the snapshot's process journaled after the snapshot was written. */
+function eventsAfter(s: ArenaStateFile, journal: readonly JournaledEvent[]): JournaledEvent[] {
+  if (s.run === undefined || s.seq === undefined) return []; // v1 file: no position recorded
+  const seq = s.seq;
+  return journal.filter((e) => e.run === s.run && (e.seq ?? 0) > seq);
 }
 
 /** Deterministic UUID-shaped id (correlation ids are UUID columns). */

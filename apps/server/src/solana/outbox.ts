@@ -56,8 +56,11 @@ export interface OutboxDeps {
   log: Logger;
   /** Resolve the signing key for a source address (deposit address or hot wallet). */
   signerFor: (address: string) => Promise<Keypair>;
-  /** Ledger postings for a finalized transfer, by kind. */
-  settlementPostings: (row: TransferRow, feeLamports: bigint) => PostingInput[];
+  /**
+   * Ledger postings for a finalized transfer, by kind. With `failed`, the transfer landed
+   * with an on-chain error and only its fee left the source.
+   */
+  settlementPostings: (row: TransferRow, feeLamports: bigint, failed?: boolean) => PostingInput[];
   /** Called once when a transfer is marked failed (e.g. refund a withdrawal). */
   onFailed?: (row: TransferRow) => Promise<void>;
   maxAttempts?: number;
@@ -151,13 +154,25 @@ export class ChainOutbox {
       await this.markFailed(row, 'max attempts reached');
       return;
     }
-    if (row.kind === 'withdrawal' || row.kind === 'owner_draw') {
+    if (row.kind === 'withdrawal' || row.kind === 'owner_draw' || row.kind === 'hot_to_cold') {
       // Do not sign what the hot wallet cannot pay: wait (and alert) for a top-up from cold.
+      // The finalized balance does not yet show transfers still in flight from the same
+      // wallet, and the wallet must keep its rent-exempt minimum (it is never emptied).
+      const fee = this.d.chain.transferFee();
       const bal = await this.d.chain.getBalance(row.from_address);
-      if (bal < row.amount_lamports + this.d.chain.transferFee()) {
+      const inflight = await this.d.db.query<{ s: bigint; n: bigint }>(
+        `SELECT COALESCE(sum(amount_lamports), 0)::NUMERIC(30,0) AS s, count(*)::INT8 AS n
+           FROM chain_transfers
+          WHERE from_address = $1 AND id <> $2 AND status IN ('signed', 'broadcast')`,
+        [row.from_address, row.id.toString()],
+      );
+      const committed = (inflight.rows[0]?.s ?? 0n) + (inflight.rows[0]?.n ?? 0n) * fee;
+      const need = row.amount_lamports + fee + (await this.d.chain.rentExemptMinimum());
+      if (bal - committed < need) {
         this.d.alerts.raise('hot_insufficient', row.from_address, {
-          needLamports: row.amount_lamports + this.d.chain.transferFee(),
+          needLamports: need,
           haveLamports: bal,
+          inFlightLamports: committed,
           transfer: row.id,
         });
         return;
@@ -199,7 +214,10 @@ export class ChainOutbox {
         );
         await this.settle({ ...row, status: 'confirmed' });
       } else {
-        await this.markFailed(row, st.error ?? 'on-chain error');
+        // Landed with an error: nothing was sent, but the source paid the fee. Book it.
+        const look = await this.d.chain.getFinalizedTx(row.signature);
+        if (look.kind !== 'failed') return; // not readable yet: try again next pass
+        await this.markFailed(row, st.error ?? look.error, look.fee);
       }
       return;
     }
@@ -260,11 +278,39 @@ export class ChainOutbox {
     this.log(row).info({ signature: row.signature, fee: fee.toString() }, 'transfer settled');
   }
 
-  private async markFailed(row: TransferRow, reason: string): Promise<void> {
-    await this.d.db.query(
-      `UPDATE chain_transfers SET status = 'failed', last_error = $2, updated_at = now() WHERE id = $1`,
-      [row.id.toString(), reason.slice(0, 500)],
-    );
+  /** `fee`: what an on-chain failure cost the source (0 when nothing ever landed). */
+  private async markFailed(row: TransferRow, reason: string, fee = 0n): Promise<void> {
+    const changed = await tx(this.d.db, async (t) => {
+      const lock = await t.query(
+        `SELECT 1 FROM chain_transfers WHERE id = $1
+            AND status IN ('pending', 'signed', 'broadcast', 'confirmed') FOR UPDATE`,
+        [row.id.toString()],
+      );
+      if (!lock.rowCount) return false;
+      const legs = this.d.settlementPostings(row, fee, true);
+      const entry =
+        legs.length > 0
+          ? await postEntry(t, {
+              kind: `chain_${row.kind}_failed_fee`,
+              correlationId: row.correlation_id,
+              idempotencyKey: `chain-failed-fee:${row.id.toString()}`,
+              memo: { signature: row.signature, from: row.from_address, fee },
+              postings: legs,
+            })
+          : null;
+      await t.query(
+        `UPDATE chain_transfers SET status = 'failed', last_error = $2, fee_lamports = $3,
+                journal_entry_id = $4, updated_at = now() WHERE id = $1`,
+        [
+          row.id.toString(),
+          reason.slice(0, 500),
+          fee > 0n ? fee.toString() : null,
+          entry?.entryId.toString() ?? null,
+        ],
+      );
+      return true;
+    });
+    if (!changed) return;
     this.d.alerts.raise('transfer_failed', row.id.toString(), {
       kind: row.kind,
       correlationId: row.correlation_id,

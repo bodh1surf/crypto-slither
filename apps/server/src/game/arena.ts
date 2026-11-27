@@ -138,6 +138,13 @@ export interface ArenaOptions {
   practice?: boolean;
   /** Statistical flags for human review (collusion etc.). */
   onSuspicious?: (kind: SuspicionKind, details: Record<string, unknown>) => void;
+  /**
+   * Persist arena state now (synchronously). Called right after a paid entry spawns and
+   * right before cashouts are journaled, so a crash restore never refunds value that a
+   * later journaled cashout already paid, and never misses a stake that entered after the
+   * last periodic save.
+   */
+  saveState?: () => void;
 }
 
 /** Practice wall contracts 12% slower than paid (spec: within 10–15% of the paid rate). */
@@ -337,6 +344,7 @@ export class Arena implements GameHost {
         return;
       }
       const sn = this.spawn(p, this.tier.stake, accountId);
+      this.opts.saveState?.();
       this.log.info(
         {
           correlationId,
@@ -377,6 +385,7 @@ export class Arena implements GameHost {
 
   /** Runs after collisions: a snake must be alive when its countdown reaches zero. */
   private completeCashouts(): void {
+    let saved = false;
     for (const sn of [...this.snakes.values()]) {
       const co = sn.cashout;
       if (!co || this.tickNo < co.endsAt) continue;
@@ -392,6 +401,12 @@ export class Arena implements GameHost {
         continue;
       }
       if (sn.accountId !== null) {
+        // State first (snakes still hold their pre-cashout value), then the journal:
+        // a crash restore subtracts every cashout journaled after the saved state.
+        if (!saved) {
+          this.opts.saveState?.();
+          saved = true;
+        }
         // Journaled (fsync) before the value leaves the snake.
         this.treasury.record({
           kind: 'cashout',
@@ -1023,12 +1038,14 @@ export class Arena implements GameHost {
   /** Uncollected orbs expire after 5 minutes; their value goes to the house. */
   private expireOrbs(): void {
     let total = 0n;
+    const ids: number[] = [];
     for (const o of this.orbs.values()) {
       if (o.expiresAt > this.tickNo) break; // insertion order == expiry order
       this.orbs.delete(o.id);
       this.orbGrid.remove(o);
       this.orbWire.remove(o);
       total += o.value;
+      ids.push(o.id);
       this.replay.write({ k: 'orbExpired', tick: this.tickNo, orb: o.id, value: o.value });
     }
     if (total === 0n) return;
@@ -1041,6 +1058,7 @@ export class Arena implements GameHost {
         correlationId,
         amount: total.toString(),
         tick: this.tickNo,
+        orbIds: ids,
       });
     }
   }
@@ -1048,8 +1066,9 @@ export class Arena implements GameHost {
   // ------------------------------------------------- persistence of gold
 
   /** Gold on the ground, for persisting across a restart (value stays in play). */
-  exportOrbs(): { x: number; y: number; valueCents: string; ticksLeft: number }[] {
+  exportOrbs(): { id: number; x: number; y: number; valueCents: string; ticksLeft: number }[] {
     return [...this.orbs.values()].map((o) => ({
+      id: o.id,
       x: o.x,
       y: o.y,
       valueCents: o.value.toString(),
