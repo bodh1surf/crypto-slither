@@ -26,6 +26,7 @@ import type { Custody } from './solana/custody.js';
 import { extractSignatures, type DepositService } from './solana/deposits.js';
 import type { WithdrawalService } from './solana/withdrawals.js';
 import { buySkin, equipSkin, equippedSkin, ownedSkins } from './auth/cosmetics.js';
+import { accountProgress, setLeaderboardVisibility, type Leaderboard } from './auth/progress.js';
 import type { Logger } from './logger.js';
 import { DEFAULT_SKIN, SKINS } from '@arena/shared';
 
@@ -38,6 +39,7 @@ export interface ApiDeps {
   deposits: DepositService;
   custody: Custody;
   withdrawals: WithdrawalService;
+  leaderboard: Leaderboard;
   log: Logger;
   limiters: { auth: RateLimiter; depositAddr: RateLimiter; withdraw: RateLimiter };
 }
@@ -178,7 +180,9 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
       playerBalanceCents(db, acc.accountId),
       acceptedTermsVersion(db, acc.accountId),
     ]);
+    const prog = await accountProgress(db, acc.accountId);
     return {
+      ...prog,
       accountId: acc.accountId.toString(),
       displayName: acc.displayName,
       balanceCents: balance.toString(),
@@ -259,6 +263,22 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
     const acc = requireAccount(req, reply);
     if (!acc) return reply;
     return d.withdrawals.history(acc.accountId);
+  });
+
+  // -------------------------------------------------------- leaderboard
+  app.get('/api/leaderboard', async (req) => {
+    const period = (req.query as Record<string, unknown>)['period'] === 'week' ? 'week' : 'all';
+    return d.leaderboard.get(period);
+  });
+
+  app.post('/api/me/settings', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof b['showOnLeaderboard'] === 'boolean') {
+      await setLeaderboardVisibility(db, acc.accountId, b['showOnLeaderboard']);
+    }
+    return { ok: true };
   });
 
   // ---------------------------------------------------------- cosmetics

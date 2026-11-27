@@ -48,6 +48,12 @@ async function main(): Promise<void> {
     ...(bank
       ? {
           treasury: bank.treasury,
+          onLifeEnded: (info) =>
+            bank?.recordLife(info.accountId, {
+              kills: info.kills,
+              secondsAlive: info.secondsAlive,
+              cashedOut: info.cashedOut,
+            }),
           onSuspicious: (kind, details) => bank?.alerts.raise('suspicious_play', kind, details),
         }
       : {}),

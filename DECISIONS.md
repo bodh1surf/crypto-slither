@@ -289,3 +289,12 @@ Replays are NDJSON files in `REPLAY_DIR`, one per arena per UTC hour, deleted af
   - A payout that fails for good is reversed.
 - **Owner-requested address:** the payout address is set in the owner's local `.env` only (it's not secret, but it's configuration, not code).
 - **Mainnet guard:** the server refuses `FLAG_MAINNET` unless `COMPANY_NAME` and `COMPANY_ADDRESS` are set. Real-money play shows a named operator and address, as the spec's trust surface requires.
+
+## 2026-11-27: Leaderboard and levels
+
+- **Winnings:** computed from ledger journal entries: net cashouts + fault refunds − stakes. The board can't disagree with real money movement.
+- **Board:** all-time and the last 7 days, top 20, cached for 60 s. Only accounts with positive winnings appear.
+- **Visibility (opt-out):** players appear by display name only (never email or id). They can hide themselves with "Show my name and winnings on the leaderboard", which is on by default. Opt-out, not opt-in, keeps the board populated for liquidity, and the display name is already shown above the snake in-game.
+- **XP:** earned in paid games only (not practice, not guests): 10 per game + 20 per kill + 1 per 10 s alive + 25 for a completed cashout, capped at 500 per game.
+- **Levels:** level L starts at 100·L·(L−1)/2 XP. Levels are cosmetic standing: no gameplay or payout effect.
+- **Review flag** (spec 11, "statistical flags on leaderboard top"): any all-time top-10 player with 20+ games and at least 80% of games cashed out raises a `leaderboard_review` alert. A human decides on any action.

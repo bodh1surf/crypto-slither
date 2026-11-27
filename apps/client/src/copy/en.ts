@@ -141,6 +141,19 @@ export const en = {
   skinErr_unknown_skin: 'That skin is not available.',
   skinErr_not_owned: 'You do not own that skin yet.',
 
+  // ---- Leaderboard & levels ----
+  leaderboard: 'Leaderboard',
+  viewLeaderboard: 'View leaderboard',
+  periodAll: 'All time',
+  periodWeek: 'This week',
+  players: '{n} players',
+  playerOne: '1 player',
+  levelShort: 'Lv.{level}',
+  xpProgress: '{into} / {span} XP',
+  noWinners: 'No winners yet. Be the first.',
+  showOnBoard: 'Show my name and winnings on the leaderboard',
+  boardNote: 'Winnings = cashed out after the fee, minus stakes.',
+
   // ---- Settings ----
   controls: 'Controls',
   controlsAuto: 'Auto',

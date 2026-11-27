@@ -3,7 +3,7 @@
  * and trust footer. Plain DOM; every string comes from copy/en.ts.
  */
 import qrcode from 'qrcode-generator';
-import { cents, formatSol, formatUsd, lamports } from '@arena/shared';
+import { cents, formatSol, formatUsd, lamports, levelOf } from '@arena/shared';
 import { t } from './copy/index.js';
 import type { CopyKey } from './copy/en.js';
 import { savedControlMode } from './touch.js';
@@ -13,6 +13,14 @@ interface Me {
   displayName: string;
   balanceCents: string;
   needsTermsAcceptance: boolean;
+  xp: number;
+  showOnLeaderboard: boolean;
+}
+
+interface Board {
+  period: 'all' | 'week';
+  players: number;
+  rows: { rank: number; name: string; winningsCents: string; xp: number }[];
 }
 interface Terms {
   version: number;
@@ -83,6 +91,7 @@ export class AccountUi {
     const r = await api<Me>('/api/me');
     this.me = r.ok ? r.data : null;
     this.renderBar();
+    void this.renderLobbyExtras();
     if (this.me?.needsTermsAcceptance) void this.showTerms(true);
   }
 
@@ -477,6 +486,106 @@ export class AccountUi {
       );
     }
     this.open(el('h2', { textContent: t('payouts') }), list);
+  }
+
+  // ------------------------------------------------ leaderboard & levels
+  private boardTable(b: Board, limit: number): HTMLElement {
+    if (b.rows.length === 0) return el('p', { className: 'muted', textContent: t('noWinners') });
+    const table = el('table', { className: 'board' });
+    for (const row of b.rows.slice(0, limit)) {
+      table.append(
+        el(
+          'tr',
+          {},
+          el('td', { className: 'rank', textContent: String(row.rank) }),
+          el('td', {
+            textContent: `${row.name} · ${t('levelShort', { level: String(levelOf(row.xp).level) })}`,
+          }),
+          el('td', {
+            className: 'money',
+            textContent: formatUsd(cents(BigInt(row.winningsCents))),
+          }),
+        ),
+      );
+    }
+    return table;
+  }
+
+  /** Level bar and a top-5 board on the lobby panel. */
+  private async renderLobbyExtras(): Promise<void> {
+    const box = document.getElementById('lobbyExtras');
+    if (!box) return;
+    if (!this.moneyEnabled) {
+      box.replaceChildren();
+      return;
+    }
+    const nodes: Node[] = [];
+    if (this.me) {
+      const lv = levelOf(this.me.xp);
+      const fill = el('div', { className: 'fill' });
+      fill.style.width = `${Math.round((100 * lv.into) / lv.span)}%`;
+      nodes.push(
+        el(
+          'div',
+          { className: 'levelbar' },
+          `${t('levelShort', { level: String(lv.level) })} · ${t('xpProgress', { into: String(lv.into), span: String(lv.span) })}`,
+          el('div', { className: 'track' }, fill),
+        ),
+      );
+    }
+    const r = await api<Board>('/api/leaderboard?period=all');
+    if (r.ok) {
+      nodes.push(
+        el(
+          'div',
+          { className: 'mini-board' },
+          el('strong', {
+            textContent: `${t('leaderboard')} · ${r.data.players === 1 ? t('playerOne') : t('players', { n: r.data.players.toLocaleString() })}`,
+          }),
+          this.boardTable(r.data, 5),
+          el('button', {
+            className: 'link',
+            textContent: t('viewLeaderboard'),
+            onclick: () => void this.showLeaderboard('all'),
+          }),
+        ),
+      );
+    }
+    box.replaceChildren(...nodes);
+  }
+
+  private async showLeaderboard(period: 'all' | 'week'): Promise<void> {
+    const r = await api<Board>(`/api/leaderboard?period=${period}`);
+    if (!r.ok) return;
+    const tabs = el(
+      'div',
+      { className: 'row' },
+      el('button', {
+        className: period === 'all' ? 'primary small' : 'secondary small',
+        textContent: t('periodAll'),
+        onclick: () => void this.showLeaderboard('all'),
+      }),
+      el('button', {
+        className: period === 'week' ? 'primary small' : 'secondary small',
+        textContent: t('periodWeek'),
+        onclick: () => void this.showLeaderboard('week'),
+      }),
+    );
+    const nodes: Node[] = [
+      el('h2', { textContent: t('leaderboard') }),
+      tabs,
+      this.boardTable(r.data, 20),
+      el('p', { className: 'muted', textContent: t('boardNote') }),
+    ];
+    if (this.me) {
+      const box = el('input', { type: 'checkbox', checked: this.me.showOnLeaderboard });
+      box.onchange = async () => {
+        await api('/api/me/settings', { method: 'POST', body: { showOnLeaderboard: box.checked } });
+        await this.refresh();
+      };
+      nodes.push(el('label', { className: 'check' }, box, ` ${t('showOnBoard')}`));
+    }
+    this.open(...nodes);
   }
 
   // --------------------------------------------------------------- skins

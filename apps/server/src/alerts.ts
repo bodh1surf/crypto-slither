@@ -18,7 +18,8 @@ export type AlertKind =
   | 'hot_insufficient'
   | 'book_game_mismatch'
   | 'suspicious_play'
-  | 'settlement_unposted';
+  | 'settlement_unposted'
+  | 'leaderboard_review';
 
 export interface AlertSink {
   raise(kind: AlertKind, key: string, details: Record<string, unknown>): void;

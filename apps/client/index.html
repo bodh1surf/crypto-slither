@@ -341,6 +341,45 @@
           padding: 24px;
         }
       }
+      .levelbar {
+        margin: 10px auto 4px;
+        width: 240px;
+        font-size: 12px;
+        color: #9aa6bd;
+      }
+      .levelbar .track {
+        height: 6px;
+        border-radius: 3px;
+        background: #263048;
+        overflow: hidden;
+        margin-top: 4px;
+      }
+      .levelbar .fill {
+        height: 100%;
+        background: #7cf59b;
+      }
+      .board {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 14px;
+        margin: 6px 0;
+      }
+      .board td {
+        padding: 3px 6px;
+        border-bottom: 1px solid #1c2436;
+      }
+      .board td.money {
+        color: #f5c542;
+        text-align: right;
+      }
+      .board td.rank {
+        color: #6b7280;
+        width: 2em;
+      }
+      .mini-board {
+        text-align: left;
+        margin-top: 10px;
+      }
       footer {
         position: fixed;
         right: 8px;
@@ -359,6 +398,7 @@
       <button id="play"></button><br />
       <button id="practice" class="secondary" hidden></button>
       <p id="controls" style="font-size: 13px"></p>
+      <div id="lobbyExtras"></div>
     </div>
     <div id="death" class="panel" hidden>
       <h1 id="deathMsg"></h1>

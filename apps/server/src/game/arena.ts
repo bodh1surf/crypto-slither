@@ -11,6 +11,7 @@ import {
   CASHOUT_RECLICK_COOLDOWN_TICKS,
   CASHOUT_TICKS,
   TIERS,
+  TICK_HZ,
   BOOST_BURN_MASS,
   CHANCE_STREAMS,
   Chance,
@@ -130,6 +131,13 @@ export interface ArenaOptions {
   treasury?: Treasury;
   /** FLAG_PARTIAL_CASHOUT. */
   partialCashout?: boolean;
+  /** A paid snake's life ended (death, full cashout, or server fault): used for XP and stats. */
+  onLifeEnded?: (info: {
+    accountId: bigint;
+    kills: number;
+    secondsAlive: number;
+    cashedOut: boolean;
+  }) => void;
   /** Practice arena: bots only, nothing is paid, cashout countdown pays nothing, no minimap. */
   practice?: boolean;
   /** Statistical flags for human review (collusion etc.). */
@@ -437,6 +445,7 @@ export class Arena implements GameHost {
       });
       if (res.remaining === 0n) {
         if (!sn.player.isBot) this.humanCashouts++;
+        this.lifeEnded(sn, true);
         // Leaves the arena: no death, no spill.
         this.removeSnake(sn);
         this.wall.onPlayerRemoved(this.snakes.size);
@@ -628,6 +637,7 @@ export class Arena implements GameHost {
         sn.player.send({ t: 'refunded', cents: sn.value.toString(), reason: 'server_fault' });
       }
       this.refunded += sn.value;
+      this.lifeEnded(sn, false);
       this.log.info(
         {
           snake: sn.id,
@@ -923,6 +933,7 @@ export class Arena implements GameHost {
     }
     const carried = sn.value;
     this.spill(sn);
+    this.lifeEnded(sn, false);
     const head = { x: sn.motion.points[0] as number, y: sn.motion.points[1] as number };
     this.lastDeath.set(sn.player, head);
     this.replay.write({
@@ -944,6 +955,16 @@ export class Arena implements GameHost {
   }
 
   /** Repeated kills between the same two accounts are a collusion signal (flag only; humans review). */
+  private lifeEnded(sn: Snake, cashedOut: boolean): void {
+    if (sn.accountId === null || this.practice) return;
+    this.opts.onLifeEnded?.({
+      accountId: sn.accountId,
+      kills: sn.kills,
+      secondsAlive: (this.tickNo - sn.spawnTick) / TICK_HZ,
+      cashedOut,
+    });
+  }
+
   private countPairKill(killer: Snake, victim: Snake): void {
     if (killer.accountId === null || victim.accountId === null) return;
     const day = new Date().toISOString().slice(0, 10);

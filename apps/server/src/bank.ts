@@ -26,6 +26,8 @@ import { initKeystoreFile, loadKeystoreFile, type KeyStore } from './solana/keys
 import { ChainOutbox } from './solana/outbox.js';
 import { WithdrawalService, isValidDestination } from './solana/withdrawals.js';
 import { OwnerPayouts } from './solana/ownerPayouts.js';
+import { Leaderboard, recordLife } from './auth/progress.js';
+import type { LifeSummary } from '@arena/shared';
 import { LedgerTreasury, type Treasury } from './game/treasury.js';
 import { L, balanceOf } from './ledger/ledger.js';
 import type { AlertSink } from './alerts.js';
@@ -41,6 +43,8 @@ export interface Bank {
   /** Ledger link for the paid $1 arena (journal replayed at boot). */
   treasury: Treasury;
   alerts: AlertSink;
+  /** Award XP and stats when a paid snake's life ends (fire-and-forget; not a money path). */
+  recordLife(accountId: bigint, l: LifeSummary): void;
   /** Start periodic book-vs-game reconciliation for an arena. */
   watchArena(arena: { valueInPlay(): bigint; pendingEntryCount(): number }): void;
   stop(): Promise<void>;
@@ -202,6 +206,7 @@ export async function startBank(
       ? new RedisTokenBucket(redis, name, perMin, perMin, log)
       : new MemoryTokenBucket(perMin, perMin);
 
+  const leaderboard = new Leaderboard(db, alerts, log);
   const treasury = new LedgerTreasury(
     db,
     join(config.MONEY_JOURNAL_DIR, 'usd1.ndjson'),
@@ -258,6 +263,7 @@ export async function startBank(
           withdraw: limiter('withdraw', config.RL_WITHDRAW_PER_MIN),
         },
         withdrawals,
+        leaderboard,
         log,
       }),
     resolveAccount: async (cookieHeader) => {
@@ -268,6 +274,11 @@ export async function startBank(
     },
     treasury,
     alerts,
+    recordLife: (accountId, l) => {
+      void recordLife(db, accountId, l).catch((err: unknown) =>
+        log.warn({ err }, 'recordLife failed'),
+      );
+    },
     watchArena: (arena) => {
       // The ledger's in_play liability must equal the value in the arena plus
       // settlements journaled but not yet posted. Checked once a minute.
