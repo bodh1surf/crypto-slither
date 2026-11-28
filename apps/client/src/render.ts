@@ -33,6 +33,7 @@ export class Renderer {
   private w = 0;
   private h = 0;
   private dpr = 1;
+  private quality: 'high' | 'low' = 'high';
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
@@ -42,8 +43,15 @@ export class Renderer {
     window.addEventListener('resize', () => this.resize());
   }
 
+  /** 'low': device-pixel ratio 1, no glow, no background grid (for slower devices). */
+  setQuality(q: 'high' | 'low'): void {
+    if (q === this.quality) return;
+    this.quality = q;
+    this.resize();
+  }
+
   private resize(): void {
-    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.dpr = this.quality === 'low' ? 1 : Math.min(2, window.devicePixelRatio || 1);
     this.w = this.canvas.clientWidth;
     this.h = this.canvas.clientHeight;
     this.canvas.width = Math.floor(this.w * this.dpr);
@@ -62,7 +70,7 @@ export class Renderer {
     ctx.scale(scale, scale);
     ctx.translate(-s.camX, -s.camY);
 
-    this.drawGrid(s, scale);
+    if (this.quality === 'high') this.drawGrid(s, scale);
     this.drawWall(s);
 
     for (const p of s.pellets) {
@@ -75,8 +83,10 @@ export class Renderer {
     for (const o of s.orbs) {
       const r = 6 + Math.min(10, Math.sqrt(Number(o.valueCents)) * 1.5);
       ctx.fillStyle = '#f5c542';
-      ctx.shadowColor = '#f5c542';
-      ctx.shadowBlur = 12;
+      if (this.quality === 'high') {
+        ctx.shadowColor = '#f5c542';
+        ctx.shadowBlur = 12;
+      }
       ctx.beginPath();
       ctx.arc(o.x, o.y, r, 0, Math.PI * 2);
       ctx.fill();

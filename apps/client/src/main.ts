@@ -13,6 +13,7 @@ import {
 import { AccountUi } from './account.js';
 import { sfx, unlockAudioOnFirstGesture } from './audio.js';
 import { Minimap } from './minimap.js';
+import { onSettings } from './settings.js';
 import { TouchInput, useTouch } from './touch.js';
 import { CashoutUi } from './cashout.js';
 import { t } from './copy/index.js';
@@ -33,6 +34,9 @@ const menu = $('menu');
 const death = $('death');
 const notice = $('notice');
 const overlay = $('debug');
+onSettings((s) => {
+  overlay.hidden = !s.showStats;
+});
 const nameInput = $<HTMLInputElement>('name');
 const playBtn = $<HTMLButtonElement>('play');
 const againBtn = $<HTMLButtonElement>('again');
@@ -56,6 +60,7 @@ const serverUrl =
   `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 
 const renderer = new Renderer(canvas);
+onSettings((s) => renderer.setQuality(s.quality));
 const desktop = new DesktopInput(canvas);
 const touchMode = useTouch();
 const touch = touchMode ? new TouchInput(canvas, t('boost')) : null;

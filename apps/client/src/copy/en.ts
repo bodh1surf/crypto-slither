@@ -169,6 +169,18 @@ export const en = {
   discord: 'Discord',
 
   // ---- Settings ----
+  settings: 'Settings',
+  sound: 'Sound',
+  volume: 'Volume',
+  soundCashout: 'Cash-out sound',
+  soundDeath: 'Death sound',
+  soundCountdown: 'Cash-out countdown ticks',
+  graphics: 'Graphics',
+  quality: 'Quality',
+  qualityHigh: 'High',
+  qualityLow: 'Low (faster on older devices)',
+  showStats: 'Show connection and speed stats',
+  settingsLocal: 'Settings are saved in this browser.',
   controls: 'Controls',
   controlsAuto: 'Auto',
   controlsTouch: 'Touch',

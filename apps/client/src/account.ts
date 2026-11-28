@@ -15,6 +15,8 @@ import {
 import { t } from './copy/index.js';
 import type { CopyKey } from './copy/en.js';
 import { savedControlMode } from './touch.js';
+import { previewVolume } from './audio.js';
+import { getSettings, updateSettings, type Quality } from './settings.js';
 
 interface Me {
   accountId: string;
@@ -115,23 +117,13 @@ export class AccountUi {
       textContent: t('faq'),
       onclick: () => this.showFaq(),
     });
-    const mode = savedControlMode();
-    const controls = el('select', { className: 'controls', title: t('controls') });
-    const modes = [
-      ['auto', t('controlsAuto')],
-      ['touch', t('controlsTouch')],
-      ['mouse', t('controlsMouse')],
-    ] as const;
-    for (const [v, label] of modes) {
-      controls.append(
-        el('option', { value: v, textContent: `${t('controls')}: ${label}`, selected: v === mode }),
-      );
-    }
-    controls.onchange = () => {
-      localStorage.setItem('controls', controls.value);
-      location.reload(); // controls are chosen at start-up
-    };
-    this.bar.append(how, faq, controls);
+    const settings = el('button', {
+      className: 'link',
+      textContent: `⚙ ${t('settings')}`,
+      title: t('settings'),
+      onclick: () => this.showSettings(),
+    });
+    this.bar.append(how, faq, settings);
     if (!this.moneyEnabled) return;
     if (!this.me) {
       this.bar.append(
@@ -173,6 +165,71 @@ export class AccountUi {
           this.onIdentityChange();
         },
       }),
+    );
+  }
+
+  /** Sound, graphics, stats overlay and controls. Everything applies at once. */
+  showSettings(): void {
+    const s = getSettings();
+    const volValue = el('span', { className: 'muted', textContent: `${s.volume}%` });
+    const volume = el('input', {
+      type: 'range',
+      min: '0',
+      max: '100',
+      step: '5',
+      value: String(s.volume),
+      ariaLabel: t('volume'),
+    });
+    volume.oninput = () => {
+      volValue.textContent = `${volume.value}%`;
+      updateSettings({ volume: Number(volume.value) });
+    };
+    volume.onchange = () => previewVolume();
+    const check = (label: string, on: boolean, set: (v: boolean) => void): HTMLLabelElement => {
+      const box = el('input', { type: 'checkbox', checked: on });
+      box.onchange = () => set(box.checked);
+      return el('label', { className: 'check' }, box, ` ${label}`);
+    };
+    const sound = (k: keyof typeof s.sounds) => (v: boolean) =>
+      updateSettings({ sounds: { ...getSettings().sounds, [k]: v } });
+    const quality = el('select', { ariaLabel: t('graphics') });
+    for (const [v, label] of [
+      ['high', t('qualityHigh')],
+      ['low', t('qualityLow')],
+    ] as const) {
+      quality.append(el('option', { value: v, textContent: label, selected: v === s.quality }));
+    }
+    quality.onchange = () => updateSettings({ quality: quality.value as Quality });
+    const mode = savedControlMode();
+    const controls = el('select', { ariaLabel: t('controls') });
+    for (const [v, label] of [
+      ['auto', t('controlsAuto')],
+      ['touch', t('controlsTouch')],
+      ['mouse', t('controlsMouse')],
+    ] as const) {
+      controls.append(el('option', { value: v, textContent: label, selected: v === mode }));
+    }
+    controls.onchange = () => {
+      localStorage.setItem('controls', controls.value);
+      location.reload(); // controls are chosen at start-up
+    };
+    this.open(
+      el(
+        'div',
+        { className: 'stack settings' },
+        el('h2', { textContent: t('settings') }),
+        el('h3', { textContent: t('sound') }),
+        el('label', { className: 'setting-row' }, `${t('volume')} `, volume, volValue),
+        check(t('soundCashout'), s.sounds.cashout, sound('cashout')),
+        check(t('soundDeath'), s.sounds.death, sound('death')),
+        check(t('soundCountdown'), s.sounds.countdown, sound('countdown')),
+        el('h3', { textContent: t('graphics') }),
+        el('label', { className: 'setting-row' }, `${t('quality')} `, quality),
+        check(t('showStats'), s.showStats, (v) => updateSettings({ showStats: v })),
+        el('h3', { textContent: t('controls') }),
+        el('label', { className: 'setting-row' }, `${t('controls')} `, controls),
+        el('p', { className: 'muted', textContent: t('settingsLocal') }),
+      ),
     );
   }
 
