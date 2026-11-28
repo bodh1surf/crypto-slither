@@ -769,9 +769,16 @@ export class AccountUi {
           'tr',
           {},
           el('td', { className: 'rank', textContent: String(row.rank) }),
-          el('td', {
-            textContent: `${row.name} · ${t('levelShort', { level: String(levelOf(row.xp).level) })}`,
-          }),
+          el(
+            'td',
+            {},
+            el('button', {
+              className: 'link',
+              textContent: row.name,
+              onclick: () => void this.showProfile(row.name),
+            }),
+            ` · ${t('levelShort', { level: String(levelOf(row.xp).level) })}`,
+          ),
           el('td', {
             className: 'money',
             textContent: formatUsd(cents(BigInt(row.winningsCents))),
@@ -858,7 +865,11 @@ export class AccountUi {
               'div',
               { className: 'board-row' },
               el('span', { className: 'rank', textContent: String(row.rank) }),
-              el('span', { className: 'who', textContent: row.name }),
+              el('button', {
+                className: 'who link',
+                textContent: row.name,
+                onclick: () => void this.showProfile(row.name),
+              }),
               el('span', {
                 className: 'chip',
                 textContent: t('levelShort', { level: String(levelOf(row.xp).level) }),
@@ -903,6 +914,11 @@ export class AccountUi {
           ),
         );
       }
+    }
+    const friendsCard = $('friendsCard');
+    if (friendsCard) {
+      friendsCard.hidden = me === null;
+      if (me) void this.renderFriends(friendsCard);
     }
     const howCard = $('howCard');
     if (howCard && howCard.childElementCount === 0) {
@@ -950,6 +966,244 @@ export class AccountUi {
             }),
           ]
         : []),
+    );
+  }
+
+  private friendsTimer: number | null = null;
+
+  /** Friends card: online dots, requests to accept, and adding by exact name. */
+  private async renderFriends(card: HTMLElement): Promise<void> {
+    const r = await api<{
+      friends: { name: string; online: boolean }[];
+      incoming: string[];
+      outgoing: string[];
+    }>('/api/friends');
+    if (!r.ok) return;
+    const { friends, incoming, outgoing } = r.data;
+    const msg = el('p', { className: 'muted small-msg' });
+    const input = el('input', {
+      placeholder: t('friendName'),
+      maxLength: 16,
+      ariaLabel: t('friendName'),
+    });
+    const add = async (): Promise<void> => {
+      const name = input.value.trim();
+      if (!name) return;
+      const res = await api<{ result?: string; error?: string }>('/api/friends/request', {
+        method: 'POST',
+        body: { name },
+      });
+      msg.textContent = t(
+        `friend_${res.ok ? (res.data.result ?? 'requested') : (res.data.error ?? 'not_found')}` as CopyKey,
+        {
+          name,
+        },
+      );
+      if (res.ok) {
+        input.value = '';
+        await this.renderFriends(card);
+        card.querySelector('.small-msg')?.replaceWith(msg);
+      }
+    };
+    input.onkeydown = (e) => {
+      if (e.key === 'Enter') void add();
+    };
+    const act = (
+      label: string,
+      path: string,
+      name: string,
+      cls = 'secondary small',
+    ): HTMLButtonElement =>
+      el('button', {
+        className: cls,
+        textContent: label,
+        onclick: async () => {
+          await api(path, { method: 'POST', body: { name } });
+          await this.renderFriends(card);
+        },
+      });
+    const online = friends.filter((f) => f.online).length;
+    card.replaceChildren(
+      el(
+        'h2',
+        { className: 'card-title' },
+        el('span', { className: 'ct' }, icon('users'), t('friends')),
+        el('span', {
+          className: 'chip',
+          textContent: t('friendsOnline', { n: String(online), total: String(friends.length) }),
+        }),
+      ),
+      ...incoming.map((name) =>
+        el(
+          'div',
+          { className: 'friend-row request' },
+          el('span', { className: 'who', textContent: t('friendWants', { name }) }),
+          act(t('accept'), '/api/friends/accept', name, 'primary small'),
+          act(t('decline'), '/api/friends/remove', name),
+        ),
+      ),
+      ...(friends.length === 0 && incoming.length === 0
+        ? [el('p', { className: 'empty', textContent: t('noFriends') })]
+        : []),
+      ...friends.map((f) =>
+        el(
+          'div',
+          { className: 'friend-row' },
+          el('span', {
+            className: f.online ? 'dot on' : 'dot',
+            title: f.online ? t('online') : t('offline'),
+          }),
+          el('button', {
+            className: 'who link',
+            textContent: f.name,
+            onclick: () => void this.showProfile(f.name),
+          }),
+          el('span', { className: 'muted', textContent: f.online ? t('online') : t('offline') }),
+        ),
+      ),
+      ...outgoing.map((name) =>
+        el(
+          'div',
+          { className: 'friend-row' },
+          el('span', { className: 'who muted', textContent: t('friendRequested', { name }) }),
+          act(t('cancel'), '/api/friends/remove', name),
+        ),
+      ),
+      el(
+        'div',
+        { className: 'amount-row add-friend' },
+        input,
+        el('button', {
+          className: 'secondary small',
+          textContent: t('addFriend'),
+          onclick: () => void add(),
+        }),
+      ),
+      msg,
+    );
+    // Keep online dots fresh while the lobby is open.
+    this.friendsTimer ??= window.setInterval(() => {
+      if (!card.hidden && !card.closest('[hidden]')) void this.renderFriends(card);
+    }, 30_000);
+  }
+
+  /** A player's public profile, with Add friend when signed in. */
+  async showProfile(name: string): Promise<void> {
+    const r = await api<{
+      name: string;
+      level: number;
+      gamesPlayed: number;
+      kills: number;
+      cashouts: number;
+      winningsCents: string;
+      memberSince: string;
+    }>(`/api/players/${encodeURIComponent(name)}`);
+    if (!r.ok) {
+      this.open(
+        el('h2', { textContent: name }),
+        el('p', { className: 'muted', textContent: t('profileHidden') }),
+      );
+      return;
+    }
+    const p = r.data;
+    const stat = (label: string, value: string, cls = ''): HTMLElement =>
+      el(
+        'div',
+        { className: 'mini-stat' },
+        el('b', { className: cls, textContent: value }),
+        el('span', { textContent: label }),
+      );
+    const msg = el('p', { className: 'muted' });
+    const isMe = this.me?.displayName.toLowerCase() === p.name.toLowerCase();
+    // What we already are to each other decides the button.
+    let relation: 'friend' | 'incoming' | 'outgoing' | 'none' = 'none';
+    if (this.me && !isMe) {
+      const f = await api<{ friends: { name: string }[]; incoming: string[]; outgoing: string[] }>(
+        '/api/friends',
+      );
+      const same = (n: string): boolean => n.toLowerCase() === p.name.toLowerCase();
+      if (f.ok) {
+        if (f.data.friends.some((x) => same(x.name))) relation = 'friend';
+        else if (f.data.incoming.some(same)) relation = 'incoming';
+        else if (f.data.outgoing.some(same)) relation = 'outgoing';
+      }
+    }
+    const done = async (): Promise<void> => {
+      await this.showProfile(p.name);
+      void this.renderLobbyExtras();
+    };
+    const relButton =
+      relation === 'friend'
+        ? el('button', {
+            className: 'secondary',
+            textContent: t('removeFriend'),
+            onclick: async () => {
+              await api('/api/friends/remove', { method: 'POST', body: { name: p.name } });
+              await done();
+            },
+          })
+        : relation === 'incoming'
+          ? el('button', {
+              className: 'primary',
+              textContent: t('accept'),
+              onclick: async () => {
+                await api('/api/friends/accept', { method: 'POST', body: { name: p.name } });
+                await done();
+              },
+            })
+          : relation === 'outgoing'
+            ? el('button', {
+                className: 'secondary',
+                textContent: t('requestSent'),
+                disabled: true,
+              })
+            : null;
+    const addBtn =
+      this.me && !isMe && relButton
+        ? [relButton]
+        : this.me && !isMe
+          ? [
+              el('button', {
+                className: 'primary',
+                textContent: t('addFriend'),
+                onclick: async () => {
+                  const res = await api<{ result?: string; error?: string }>(
+                    '/api/friends/request',
+                    {
+                      method: 'POST',
+                      body: { name: p.name },
+                    },
+                  );
+                  msg.textContent = t(
+                    `friend_${res.ok ? (res.data.result ?? 'requested') : (res.data.error ?? 'not_found')}` as CopyKey,
+                    { name: p.name },
+                  );
+                  void this.renderLobbyExtras();
+                },
+              }),
+            ]
+          : [];
+    this.open(
+      el(
+        'div',
+        { className: 'profile-head' },
+        el('div', { className: 'lvl-badge', textContent: String(p.level) }),
+        el('h2', { textContent: p.name }),
+      ),
+      el('p', {
+        className: 'muted',
+        textContent: t('memberSince', { date: new Date(p.memberSince).toLocaleDateString() }),
+      }),
+      el(
+        'div',
+        { className: 'mini-stats four' },
+        stat(t('statGames'), String(p.gamesPlayed)),
+        stat(t('statKills'), String(p.kills)),
+        stat(t('statCashouts'), String(p.cashouts)),
+        stat(t('statWinnings'), formatUsd(cents(BigInt(p.winningsCents))), 'gold'),
+      ),
+      ...addBtn,
+      msg,
     );
   }
 

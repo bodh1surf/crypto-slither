@@ -53,7 +53,7 @@ async function fundHot(lam: bigint): Promise<void> {
 async function owePlayer(cents: bigint): Promise<void> {
   const r = await db.query<{ id: bigint }>(
     `INSERT INTO accounts (email, password_hash, display_name, created_ip, age_confirmed_at, age_confirmed_ip)
-     VALUES ($1, 'x', 'p', '127.0.0.1', now(), '127.0.0.1') RETURNING id`,
+     VALUES ($1, 'x', 'p' || substr(md5($1), 1, 10), '127.0.0.1', now(), '127.0.0.1') RETURNING id`,
     [`${randomUUID()}@t.local`],
   );
   await ensurePlayerAccount(db, r.rows[0]!.id);

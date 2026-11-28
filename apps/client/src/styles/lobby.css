@@ -1121,3 +1121,79 @@ body.touch .hud-top {
     width: 36px;
   }
 }
+
+/* Friends card and profile dialog. */
+.friend-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  font-size: 14px;
+}
+.friend-row.request {
+  border-color: rgb(var(--violet-rgb) / 0.55);
+}
+.friend-row .who {
+  flex: 1;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.friend-row button.small {
+  margin: 0;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.friend-row .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-disabled);
+}
+.friend-row .dot.on {
+  background: var(--success);
+  box-shadow: 0 0 6px var(--success);
+}
+.add-friend {
+  margin-top: 10px;
+}
+.small-msg {
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+.board-row button.who {
+  padding: 0;
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 14px;
+  text-align: left;
+}
+.profile-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.profile-head h2 {
+  margin: 0;
+}
+.mini-stats.four {
+  grid-template-columns: repeat(4, 1fr);
+  margin: 12px 0 16px;
+}
+.mini-stat b.gold {
+  color: var(--gold);
+}
+
+/* The header floats over the scrolling lobby: give it a soft backdrop so cards read cleanly under it. */
+.lobby:not([hidden]) ~ .account-bar,
+#menu:not([hidden]) ~ .account-bar {
+  padding: 6px;
+  background: rgb(var(--bg-0-rgb) / 0.55);
+  border-radius: 14px;
+  backdrop-filter: blur(8px);
+}

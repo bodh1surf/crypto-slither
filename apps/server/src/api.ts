@@ -28,6 +28,13 @@ import type { RateLimiter } from './net/rateLimit.js';
 import type { Custody } from './solana/custody.js';
 import { extractSignatures, type DepositService } from './solana/deposits.js';
 import type { WithdrawalService } from './solana/withdrawals.js';
+import {
+  acceptFriend,
+  listFriends,
+  publicProfile,
+  removeFriend,
+  requestFriend,
+} from './auth/friends.js';
 import { buySkin, equipSkin, equippedSkin, ownedSkins } from './auth/cosmetics.js';
 import {
   authorizeUrl,
@@ -60,6 +67,10 @@ export interface ApiDeps {
 declare module 'fastify' {
   interface FastifyRequest {
     account: SessionAccount | null;
+  }
+  interface FastifyInstance {
+    /** Set by buildApp: whether an account has a live game connection. */
+    isOnline?: (accountId: bigint) => boolean;
   }
 }
 
@@ -282,6 +293,56 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
   // ------------------------------------------------------ google sign-in
   app.get('/api/auth/providers', async () => ({ google: d.google !== undefined }));
   app.get('/api/lobby', async () => ({ discordUrl: config.DISCORD_URL ?? null }));
+
+  // ------------------------------------------------------- profiles and friends
+  app.get('/api/players/:name', async (req, reply) => {
+    const name = str((req.params as Record<string, unknown>)['name'], 40);
+    const p = await publicProfile(db, name);
+    if (!p) return reply.code(404).send({ error: 'not_found' });
+    return p;
+  });
+
+  app.get('/api/friends', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    const l = await listFriends(db, acc.accountId);
+    const online = app.isOnline ?? (() => false);
+    return {
+      friends: l.friends.map((f) => ({ name: f.name, online: online(f.accountId) })),
+      incoming: l.incoming,
+      outgoing: l.outgoing,
+    };
+  });
+
+  app.post('/api/friends/request', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    if (!(await d.limiters.auth.take(`fr:${acc.accountId.toString()}`))) {
+      return reply.code(429).send({ error: 'rate_limited' });
+    }
+    const name = str(((req.body ?? {}) as Record<string, unknown>)['name'], 40);
+    const result = await requestFriend(db, acc.accountId, name);
+    const ok = result === 'requested' || result === 'accepted';
+    return reply.code(ok ? 200 : 400).send(ok ? { result } : { error: result });
+  });
+
+  app.post('/api/friends/accept', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    const name = str(((req.body ?? {}) as Record<string, unknown>)['name'], 40);
+    if (!(await acceptFriend(db, acc.accountId, name))) {
+      return reply.code(400).send({ error: 'no_request' });
+    }
+    return { ok: true };
+  });
+
+  app.post('/api/friends/remove', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    const name = str(((req.body ?? {}) as Record<string, unknown>)['name'], 40);
+    await removeFriend(db, acc.accountId, name);
+    return { ok: true };
+  });
 
   // Total paid out to players (net cash-outs, after the fee), all time. Public, cached 30 s.
   let globalStats: { at: number; body: { playerWinningsCents: string; players: number } } | null =

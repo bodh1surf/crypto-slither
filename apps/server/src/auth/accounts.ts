@@ -22,6 +22,7 @@ export class AuthError extends Error {
       | 'terms_not_accepted'
       | 'terms_outdated'
       | 'email_taken'
+      | 'name_taken'
       | 'bad_credentials'
       | 'account_unavailable',
     message: string,
@@ -45,6 +46,12 @@ export interface SignupInput {
   ip: string;
   userAgent: string | null;
 }
+
+/** A unique-index violation on the display name (migration 008), as opposed to the email. */
+const isNameTaken = (err: unknown): boolean =>
+  (err as { code?: string; constraint?: string }).code === '23505' &&
+  (err as { constraint?: string }).constraint === 'accounts_display_name_lower';
+const NAME_TAKEN = 'That name is taken. Try another.';
 
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,24}$/;
 
@@ -82,6 +89,7 @@ export async function signup(db: Db, terms: TermsDoc, s: SignupInput): Promise<b
       return id;
     });
   } catch (err) {
+    if (isNameTaken(err)) throw new AuthError('name_taken', NAME_TAKEN);
     if ((err as { code?: string }).code === '23505')
       throw new AuthError('email_taken', 'That email is already registered.');
     throw err;
@@ -242,6 +250,7 @@ export async function signupWithGoogle(
       return id;
     });
   } catch (err) {
+    if (isNameTaken(err)) throw new AuthError('name_taken', NAME_TAKEN);
     if ((err as { code?: string }).code === '23505')
       throw new AuthError('email_taken', 'That account already exists. Sign in instead.');
     throw err;
@@ -258,8 +267,13 @@ export async function setDisplayName(
   if (name.length < 2 || name.length > 16 || /[\p{C}<>]/u.test(name)) {
     throw new AuthError('invalid_name', 'Name must be 2 to 16 characters.');
   }
-  await db.query('UPDATE accounts SET display_name = $2 WHERE id = $1', [
-    accountId.toString(),
-    name,
-  ]);
+  try {
+    await db.query('UPDATE accounts SET display_name = $2 WHERE id = $1', [
+      accountId.toString(),
+      name,
+    ]);
+  } catch (err) {
+    if (isNameTaken(err)) throw new AuthError('name_taken', NAME_TAKEN);
+    throw err;
+  }
 }

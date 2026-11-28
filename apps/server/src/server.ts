@@ -80,6 +80,10 @@ export async function buildApp(deps: AppDeps): Promise<App> {
     ...game.stats(),
   }));
   fastify.get('/api/flags', async () => publicFlags(flags));
+  // Lets account routes (friends) show who is online without reaching into the game.
+  fastify.decorate('isOnline', (accountId: bigint) =>
+    sessions.isConnected(`acct:${accountId.toString()}`),
+  );
   if (deps.registerRoutes) await deps.registerRoutes(fastify);
 
   const gameDeps: GameSocketDeps = {

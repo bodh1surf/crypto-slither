@@ -445,3 +445,20 @@ The owner chose purple and asked for a complete UI upgrade. They also asked to c
   - **Frame rate:** a setting for Match display / 60 / 30. 30 saves battery on laptops and phones.
   - **Phones held upright:** they can use the lobby, and only the game itself asks for landscape. On narrow screens the lobby is one column, the header drops help, FAQ and the price chip, and the welcome line is hidden.
   - **Touch:** the controls are hidden while the lobby is open, the boost button is violet, and the lobby tip describes touch controls on touch devices.
+
+## Unique names, profiles and friends (2026-11-28)
+
+The owner chose unique display names, so a name now identifies exactly one player.
+- **Migration 008:**
+  - A unique index on `lower(display_name)`.
+  - Existing duplicates keep the oldest account's name; later ones get `-<id>` appended, kept within 16 characters.
+  - Signup (email or Google) and rename return `name_taken` ("That name is taken. Try another."). Changing only the case of your own name is allowed.
+  - Guests in practice can still type any name: they have no account, and paid games are accounts only.
+- **Public profiles:**
+  - `GET /api/players/:name` returns level, games, kills, cash-outs, net winnings and join date.
+  - Players who hide from the leaderboard get 404, so hiding hides the profile too.
+  - In the lobby, names on the leaderboard and in the friends list open the profile.
+- **Friends:**
+  - A `friendships` table holds one row per pair (pending → accepted). Asking someone who already asked you accepts. Limits: 200 friends and 50 open requests, plus the auth rate limit on requests.
+  - Remove covers decline, cancel and unfriend.
+  - The online dot comes from the live game session (`SessionManager.isConnected`), exposed to account routes through `fastify.isOnline`. The card refreshes every 30 s.

@@ -88,7 +88,7 @@ async function main(): Promise<void> {
   const su = await post('/api/auth/signup', {
     email,
     password: 'devnet acceptance pw',
-    displayName: 'DevnetBot',
+    displayName: `Devnet${String(Date.now()).slice(-6)}`,
     ageConfirmed: true,
     termsAccepted: true,
     termsVersion: terms.version,

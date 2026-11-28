@@ -117,4 +117,9 @@ export class SessionManager {
   remove(player: Player): void {
     this.byKey.delete(player.accountKey);
   }
+
+  /** True while this account has a live game connection (friends' online dot). */
+  isConnected(accountKey: string): boolean {
+    return this.byKey.get(accountKey)?.conn != null;
+  }
 }
