@@ -573,6 +573,29 @@ export class Arena implements GameHost {
     return this.players.size;
   }
 
+  // ------------------------------------------------------- top ten
+
+  /** Once a second: the ten richest snakes to everyone, with each player's own rank. */
+  private sendTop(): void {
+    if (this.players.size === 0) return;
+    const ranked = [...this.snakes.values()].sort((a, b) =>
+      a.value === b.value ? a.id - b.id : a.value > b.value ? -1 : 1,
+    );
+    const rows = ranked
+      .slice(0, 10)
+      .map((s) => ({ name: s.player.name, valueCents: s.value.toString() }));
+    const rankOf = new Map(ranked.map((s, i) => [s.id, i + 1]));
+    for (const p of this.players) {
+      const own = this.byPlayer.get(p);
+      p.send({
+        t: 'top',
+        rows,
+        rank: own ? (rankOf.get(own.id) ?? null) : null,
+        of: ranked.length,
+      });
+    }
+  }
+
   // ------------------------------------------------------------- minimap
 
   private readonly minimapFrames: { tick: number; bytes: Uint8Array }[] = [];
@@ -810,6 +833,7 @@ export class Arena implements GameHost {
       this.replay.write({ k: 'in', tick: this.tickNo, i: this.tickInputs });
     this.sendSnapshots();
     this.minimap();
+    if (this.tickNo % TICK_HZ === 0) this.sendTop();
     this.lastTickCost = performance.now() - t0;
   }
 
@@ -985,6 +1009,15 @@ export class Arena implements GameHost {
       killer: killer ? killer.player.name : null,
       valueCents: carried.toString(),
     });
+    if (killer) {
+      const msg = {
+        t: 'kill',
+        killer: killer.player.name,
+        victim: sn.player.name,
+        valueCents: carried.toString(),
+      } as const;
+      for (const p of this.players) p.send(msg);
+    }
     this.removeSnake(sn);
     this.wall.onPlayerRemoved(this.snakes.size);
   }

@@ -28,6 +28,7 @@ import { Net } from './net.js';
 import { Predictor } from './predict.js';
 import { Renderer } from './render.js';
 import { THEME } from './theme.js';
+import { Hud } from './hud.js';
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -107,6 +108,8 @@ let lastOrbs: OrbView[] = [];
 const tracker = new BodyTracker();
 let divSamples: number[] = [];
 let massZoom = 1;
+let aliveSince: number | null = null;
+const hud = new Hud();
 let camX = 0;
 let camY = 0;
 let kicked = false;
@@ -151,6 +154,7 @@ function handleControl(m: ServerControl): void {
       break;
     case 'spawned':
       endSpectate();
+      aliveSince = performance.now();
       selfId = m.snakeId;
       predictor.reset();
       menu.hidden = true;
@@ -163,12 +167,19 @@ function handleControl(m: ServerControl): void {
       $('practiceBanner').hidden = !m.practice;
       practiceBtn.textContent = m.practice ? t('leavePractice') : t('practiceButton');
       break;
+    case 'top':
+      hud.setTop(m);
+      break;
+    case 'kill':
+      hud.kill(m);
+      break;
     case 'spectating':
       spectateId = m.snakeId;
       $('spectateText').textContent =
         m.snakeId !== 0 ? t('spectating', { name: m.name ?? '' }) : t('spectatingNobody');
       break;
     case 'died': {
+      aliveSince = null;
       sfx.death();
       // Sparks where we died: gold (the value spilled) and violet.
       renderer.burst(camX, camY, [THEME.gold, THEME.violet, THEME.gold], 48);
@@ -315,6 +326,11 @@ function frame(now: number): void {
   }
   const snap = interp.latest;
   const ownView = lastSnap?.snakes.find((x) => x.id === selfId);
+  hud.update(
+    selfId !== 0 && ownView ? ownView.valueCents : null,
+    selfId !== 0 ? aliveSince : null,
+    now,
+  );
   cashoutUi.update(
     cents(ownView?.valueCents ?? 0n),
     lastSnap?.tick ?? 0,

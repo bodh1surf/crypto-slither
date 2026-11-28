@@ -712,3 +712,126 @@ button.cta:hover {
   color: var(--gold);
   font-variant-numeric: tabular-nums;
 }
+
+/* ------------------------------------------------------------ in-game display */
+.hud {
+  pointer-events: none;
+}
+#menu:not([hidden]) ~ .hud {
+  display: none;
+}
+.hud-card {
+  position: fixed;
+  z-index: 4;
+  background: rgb(var(--bg-1-rgb) / 0.82);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  backdrop-filter: blur(4px);
+}
+.hud-stats {
+  top: 170px;
+  left: 10px;
+  display: flex;
+  gap: 14px;
+  padding: 8px 12px;
+}
+.hud-stats .k {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.hud-stats .v {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+.hud-stats .v.gold {
+  color: var(--gold);
+}
+.hud-top {
+  top: 64px;
+  right: 16px;
+  width: 210px;
+  padding: 10px 12px;
+}
+.hud-top:empty {
+  display: none;
+}
+.hud-top .title {
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--violet-soft);
+}
+.hud-top .row {
+  display: flex;
+  gap: 8px;
+  padding: 3px 4px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text);
+}
+.hud-top .row.you {
+  background: rgb(var(--violet-rgb) / 0.25);
+  color: var(--text-strong);
+}
+.hud-top .n {
+  width: 16px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.hud-top .name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hud-top .amt,
+.kill .amt {
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+.kill-feed {
+  position: fixed;
+  z-index: 4;
+  top: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.kill {
+  display: flex;
+  gap: 10px;
+  padding: 4px 12px;
+  font-size: 13px;
+  color: var(--text);
+  background: rgb(var(--bg-1-rgb) / 0.78);
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  transition: opacity 0.6s;
+}
+.kill.gone {
+  opacity: 0;
+}
+body.touch .hud-top {
+  width: 170px;
+  font-size: 12px;
+}
+@media (max-height: 520px) {
+  .hud-stats {
+    top: auto;
+    bottom: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  .hud-top {
+    display: none;
+  }
+}

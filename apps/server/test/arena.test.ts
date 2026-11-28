@@ -315,3 +315,38 @@ describe('spectate', () => {
     expect(a.conn.json.slice(before).some((m) => m.t === 'spectating')).toBe(false);
   });
 });
+
+describe('in-game display', () => {
+  it('sends the top ten by value once a second, with each player own rank', () => {
+    const { arena, ps } = setup(3);
+    const [a, b, c] = ps as [(typeof ps)[0], (typeof ps)[0], (typeof ps)[0]];
+    place(arena, a.snake, -400, 0, 0);
+    place(arena, b.snake, 0, 300, 0);
+    place(arena, c.snake, 400, -300, 0);
+    a.snake.value = 300n as typeof a.snake.value;
+    b.snake.value = 900n as typeof b.snake.value;
+    c.snake.value = 500n as typeof c.snake.value;
+    for (let i = 0; i < 20; i++) arena.tick();
+    const top = a.conn.last('top');
+    expect(top?.rows.map((r) => r.name)).toEqual(['p1', 'p2', 'p0']);
+    expect(top?.rows[0]?.valueCents).toBe('900');
+    expect(top).toMatchObject({ rank: 3, of: 3 });
+    expect(b.conn.last('top')?.rank).toBe(1);
+  });
+
+  it('announces kills to everyone in the arena, with what the victim carried', () => {
+    const { arena, ps } = setup(3);
+    const [a, b, watcher] = ps as [(typeof ps)[0], (typeof ps)[0], (typeof ps)[0]];
+    place(arena, watcher.snake, -900, -900, 0);
+    place(arena, b.snake, 200, 0, 0);
+    place(arena, a.snake, 100, 30, -Math.PI / 2); // a runs into b's body
+    arena.tick();
+    arena.tick();
+    expect(watcher.conn.last('kill')).toEqual({
+      t: 'kill',
+      killer: 'p1',
+      victim: 'p0',
+      valueCents: PLAY_VALUE_CENTS.toString(),
+    });
+  });
+});

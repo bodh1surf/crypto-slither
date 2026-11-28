@@ -407,3 +407,8 @@ The owner chose purple and asked for a complete UI upgrade. They also asked to c
   - A soft screen vignette.
   - The own snake's pupils look where the player is steering.
   - The camera zooms out smoothly as the snake grows, to at most 0.78×, so the view stays inside the server's interest area.
+- **Phase 4, in-game display:**
+  - **Top ten:** once a second the server sends `{t:'top', rows, rank, of}`: the arena's ten snakes carrying the most (values already show above every snake), plus the player's own rank. Bots are included.
+  - **Kill feed:** `{t:'kill', killer, victim, valueCents}` goes to everyone in the arena when a snake is killed by another (wall deaths aren't announced).
+  - **On screen:** your value, rank and time alive under the minimap; the top ten on the right, with your row highlighted; the kill feed at the top centre, 4 entries that fade after 5 s.
+  - **Short screens:** the stats move to the bottom centre and the top ten is hidden.

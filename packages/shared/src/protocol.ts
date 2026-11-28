@@ -523,6 +523,18 @@ export type ServerControl =
     }
   | { t: 'entryRejected'; reason: EntryRejectReason }
   | { t: 'refunded'; cents: string; reason: 'server_fault' }
+  /**
+   * Once a second: the arena's ten snakes carrying the most (values are public; they show
+   * above every snake), plus this player's own rank (null while not alive) and the count.
+   */
+  | {
+      t: 'top';
+      rows: { name: string; valueCents: string }[];
+      rank: number | null;
+      of: number;
+    }
+  /** Kill feed: sent to everyone in the arena. valueCents = what the victim carried. */
+  | { t: 'kill'; killer: string; victim: string; valueCents: string }
   /** Who a dead player is now watching; snakeId 0 = nobody to watch. */
   | { t: 'spectating'; snakeId: number; name: string | null }
   | {
