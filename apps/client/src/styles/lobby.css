@@ -1064,3 +1064,60 @@ body.touch .hud-top {
 .skin-card.locked canvas {
   filter: grayscale(0.6) brightness(0.7);
 }
+
+/* Phones held upright can use the lobby; only the game itself asks for landscape. */
+#menu:not([hidden]) ~ #landscape {
+  display: none !important;
+}
+@media (max-width: 600px) {
+  .lobby {
+    padding: 64px 12px 40px;
+  }
+  .lobby-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .welcome {
+    display: none;
+  }
+  .account-bar .price-chip {
+    display: none;
+  }
+  .wordmark {
+    font-size: 34px;
+  }
+  .brand p {
+    font-size: 10px;
+    letter-spacing: 0.1em;
+  }
+  .brand p::before,
+  .brand p::after {
+    display: none;
+  }
+}
+
+/* Touch controls belong to the game, not the lobby. */
+#menu:not([hidden]) ~ .boost-btn,
+#menu:not([hidden]) ~ .joy-base {
+  display: none;
+}
+@media (max-width: 600px) {
+  .account-bar {
+    right: 10px;
+    gap: 6px;
+  }
+  .bar-icons {
+    gap: 6px;
+  }
+  .account-bar .icon-btn[aria-label='How to play'],
+  .account-bar .icon-btn[aria-label='FAQ'] {
+    display: none;
+  }
+  .icon-btn,
+  .account-bar button.small,
+  .bal-chip {
+    height: 36px;
+  }
+  .icon-btn {
+    width: 36px;
+  }
+}

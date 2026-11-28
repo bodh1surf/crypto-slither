@@ -3,22 +3,26 @@
  * listeners are told about every change.
  */
 export type Quality = 'high' | 'low';
+export type FpsCap = 0 | 30 | 60;
 
 export interface Settings {
   /** Master volume, 0-100. */
   volume: number;
-  sounds: { cashout: boolean; death: boolean; countdown: boolean };
+  sounds: { cashout: boolean; death: boolean; countdown: boolean; pickup: boolean; kill: boolean };
   /** 'low' draws fewer effects at a lower resolution, for slower devices. */
   quality: Quality;
   /** Connection and performance numbers in the bottom-left corner. */
   showStats: boolean;
+  /** Frame-rate cap: 0 = the display's own rate. Lower saves battery on laptops and phones. */
+  fpsCap: FpsCap;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   volume: 70,
-  sounds: { cashout: true, death: true, countdown: true },
+  sounds: { cashout: true, death: true, countdown: true, pickup: true, kill: true },
   quality: 'high',
   showStats: false,
+  fpsCap: 0,
 };
 
 const KEY = 'settings';
@@ -46,9 +50,12 @@ export function parseSettings(raw: string | null): Settings {
       cashout: bool(s['cashout'], DEFAULT_SETTINGS.sounds.cashout),
       death: bool(s['death'], DEFAULT_SETTINGS.sounds.death),
       countdown: bool(s['countdown'], DEFAULT_SETTINGS.sounds.countdown),
+      pickup: bool(s['pickup'], DEFAULT_SETTINGS.sounds.pickup),
+      kill: bool(s['kill'], DEFAULT_SETTINGS.sounds.kill),
     },
     quality: o['quality'] === 'low' ? 'low' : 'high',
     showStats: bool(o['showStats'], DEFAULT_SETTINGS.showStats),
+    fpsCap: o['fpsCap'] === 30 || o['fpsCap'] === 60 ? o['fpsCap'] : 0,
   };
 }
 

@@ -16,7 +16,7 @@ import { Minimap } from './minimap.js';
 import './styles/tokens.css';
 import './styles/app.css';
 import './styles/lobby.css';
-import { onSettings } from './settings.js';
+import { getSettings, onSettings } from './settings.js';
 import { startLobbyArt } from './lobbyArt.js';
 import { icon } from './icons.js';
 import { TouchInput, useTouch } from './touch.js';
@@ -54,7 +54,7 @@ $('practiceBanner').textContent = t('practiceBanner');
 $('landscape').textContent = t('landscape');
 $('depositCta').textContent = t('depositCta');
 $('tagline').textContent = t('tagline');
-$('controls').textContent = t('controlsDesktop');
+
 nameInput.placeholder = t('namePlaceholder');
 playBtn.textContent = t('play');
 playBtn.prepend(icon('play'));
@@ -86,6 +86,7 @@ const input = {
   },
 };
 document.body.classList.toggle('touch', touchMode);
+$('controls').textContent = touchMode ? t('controlsTouchTip') : t('controlsDesktop');
 const minimap = new Minimap(touchMode);
 unlockAudioOnFirstGesture();
 let inPractice = false;
@@ -174,6 +175,7 @@ function handleControl(m: ServerControl): void {
       break;
     case 'kill':
       hud.kill(m);
+      if (m.killer === myName()) sfx.kill();
       break;
     case 'spectating':
       spectateId = m.snakeId;
@@ -324,7 +326,22 @@ window.setInterval(() => {
   divSamples = [];
 }, 2000);
 
+let lastFrame = 0;
+/** Set once the account UI exists (it is created after the money check). */
+let currentAccount: AccountUi | null = null;
+let lastOwnValue: bigint | null = null;
+/** The name this player appears under (account name when signed in). */
+function myName(): string {
+  return currentAccount?.me?.displayName ?? nameInput.value;
+}
+
 function frame(now: number): void {
+  const cap = getSettings().fpsCap;
+  if (cap > 0 && now - lastFrame < 1000 / cap - 1) {
+    requestAnimationFrame(frame);
+    return;
+  }
+  lastFrame = now;
   const remote = interp.snakesAt(now).filter((s) => s.id !== selfId);
   const snakes: SnakeView[] = [...remote];
   const st = predictor.state;
@@ -356,6 +373,10 @@ function frame(now: number): void {
   }
   const snap = interp.latest;
   const ownView = lastSnap?.snakes.find((x) => x.id === selfId);
+  // Gold picked up: the server raised our value.
+  const ownValue = selfId !== 0 && ownView ? ownView.valueCents : null;
+  if (ownValue !== null && lastOwnValue !== null && ownValue > lastOwnValue) sfx.pickup();
+  lastOwnValue = ownValue;
   hud.update(
     selfId !== 0 && ownView ? ownView.valueCents : null,
     selfId !== 0 ? aliveSince : null,
@@ -511,6 +532,7 @@ void fetch('/api/terms', { credentials: 'same-origin' })
   .catch(() => false)
   .then(async (moneyEnabled) => {
     const account = new AccountUi(moneyEnabled);
+    currentAccount = account;
     $('depositCta').addEventListener('click', () => account.openDeposit());
     // Reconnect the game socket so the server sees the new identity (the socket auto-reconnects on close).
     account.onIdentityChange = () => net.close();

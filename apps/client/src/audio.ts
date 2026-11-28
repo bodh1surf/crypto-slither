@@ -59,4 +59,19 @@ export const sfx = {
   countdownTick: (): void => {
     if (getSettings().sounds.countdown) tone(880, 50, 'square', 0.025);
   },
+  /** Gold collected: a short bright chime, throttled so a pile of orbs is not a buzz. */
+  pickup: (): void => {
+    if (!getSettings().sounds.pickup) return;
+    const now = performance.now();
+    if (now - lastPickup < 90) return;
+    lastPickup = now;
+    tone(1320, 70, 'sine', 0.035, 1760);
+  },
+  /** You killed a snake. */
+  kill: (): void => {
+    if (!getSettings().sounds.kill) return;
+    tone(392, 110, 'triangle', 0.05);
+    setTimeout(() => tone(587, 160, 'triangle', 0.05), 90);
+  },
 };
+let lastPickup = 0;

@@ -19,10 +19,13 @@ describe('settings', () => {
     );
     expect(s).toEqual({
       volume: 100, // clamped
-      sounds: { cashout: true, death: false, countdown: true },
+      sounds: { cashout: true, death: false, countdown: true, pickup: true, kill: true },
       quality: 'low',
       showStats: false,
+      fpsCap: 0,
     });
+    expect(parseSettings(JSON.stringify({ fpsCap: 30 })).fpsCap).toBe(30);
+    expect(parseSettings(JSON.stringify({ fpsCap: 144 })).fpsCap).toBe(0);
     expect(parseSettings(JSON.stringify({ volume: -5, quality: 'ultra' }))).toMatchObject({
       volume: 0,
       quality: 'high',

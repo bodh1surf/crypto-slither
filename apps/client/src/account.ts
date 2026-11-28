@@ -20,7 +20,7 @@ import { savedControlMode } from './touch.js';
 import { Renderer } from './render.js';
 import { icon, type IconName } from './icons.js';
 import { previewVolume } from './audio.js';
-import { getSettings, updateSettings, type Quality } from './settings.js';
+import { getSettings, updateSettings, type FpsCap, type Quality } from './settings.js';
 
 interface Me {
   accountId: string;
@@ -235,6 +235,15 @@ export class AccountUi {
       quality.append(el('option', { value: v, textContent: label, selected: v === s.quality }));
     }
     quality.onchange = () => updateSettings({ quality: quality.value as Quality });
+    const fps = el('select', { ariaLabel: t('fpsCap') });
+    for (const [v, label] of [
+      [0, t('fpsAuto')],
+      [60, '60'],
+      [30, t('fps30')],
+    ] as const) {
+      fps.append(el('option', { value: String(v), textContent: label, selected: v === s.fpsCap }));
+    }
+    fps.onchange = () => updateSettings({ fpsCap: Number(fps.value) as FpsCap });
     const mode = savedControlMode();
     const controls = el('select', { ariaLabel: t('controls') });
     for (const [v, label] of [
@@ -258,8 +267,11 @@ export class AccountUi {
         check(t('soundCashout'), s.sounds.cashout, sound('cashout')),
         check(t('soundDeath'), s.sounds.death, sound('death')),
         check(t('soundCountdown'), s.sounds.countdown, sound('countdown')),
+        check(t('soundPickup'), s.sounds.pickup, sound('pickup')),
+        check(t('soundKill'), s.sounds.kill, sound('kill')),
         el('h3', { textContent: t('graphics') }),
         el('label', { className: 'setting-row' }, `${t('quality')} `, quality),
+        el('label', { className: 'setting-row' }, `${t('fpsCap')} `, fps),
         check(t('showStats'), s.showStats, (v) => updateSettings({ showStats: v })),
         el('h3', { textContent: t('controls') }),
         el('label', { className: 'setting-row' }, `${t('controls')} `, controls),

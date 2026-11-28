@@ -440,3 +440,8 @@ The owner chose purple and asked for a complete UI upgrade. They also asked to c
     - Using new skins rather than giving away paid ones keeps cosmetics revenue intact.
   - **Lobby:** the XP bar shows the next reward, and signed-in players get a "Your stats" card (games, kills, cash-outs). The skins grid shows locked rewards.
   - **Deferred: public profiles and friends.** Display names aren't unique, so neither a profile URL nor a friend request can name a player unambiguously. They need unique names first (a migration plus a "name taken" error at signup and on rename). Owner decision on whether to require unique names.
+- **Phase 7, sound, mobile, speed:**
+  - **Sounds:** a gold pickup chime (throttled to one every 90 ms) and a kill sound, each with its own switch in Settings. Still synthesized; music waits for the owner's decision.
+  - **Frame rate:** a setting for Match display / 60 / 30. 30 saves battery on laptops and phones.
+  - **Phones held upright:** they can use the lobby, and only the game itself asks for landscape. On narrow screens the lobby is one column, the header drops help, FAQ and the price chip, and the welcome line is hidden.
+  - **Touch:** the controls are hidden while the lobby is open, the boost button is violet, and the lobby tip describes touch controls on touch devices.

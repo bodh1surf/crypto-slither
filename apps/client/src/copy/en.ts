@@ -52,6 +52,8 @@ export const en = {
   diedDisconnect: 'Your snake timed out while disconnected.',
   carried: 'You were carrying {value}.',
   controlsDesktop: 'Steer with the mouse. Click or Space to boost. Scroll to zoom.',
+  controlsTouchTip:
+    'Drag anywhere to steer. Hold Boost to speed up. Hold the cash-out button to cash out.',
   landscape: 'Rotate your device to landscape.',
 
   // ---- Account ----
@@ -229,6 +231,11 @@ export const en = {
   soundCashout: 'Cash-out sound',
   soundDeath: 'Death sound',
   soundCountdown: 'Cash-out countdown ticks',
+  soundPickup: 'Gold pickup sound',
+  soundKill: 'Kill sound',
+  fpsCap: 'Frame rate',
+  fpsAuto: 'Match display',
+  fps30: '30 (saves battery)',
   graphics: 'Graphics',
   quality: 'Quality',
   qualityHigh: 'High',

@@ -347,7 +347,9 @@ button.secondary {
   font-size: 18px;
   z-index: 6;
   margin: 0;
-  background: rgb(var(--success-rgb) / 0.85);
+  background: rgb(var(--violet-rgb) / 0.85);
+  color: var(--on-violet);
+  box-shadow: 0 8px 30px rgb(var(--violet-rgb) / 0.4);
 }
 /* On touch, the cashout button sits above boost: reachable without lifting the steering thumb. */
 body.touch button.cashout {
