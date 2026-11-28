@@ -140,7 +140,43 @@ export class Renderer {
     ctx.stroke();
   }
 
-  private drawSnake(sn: SnakeView, s: Scene): void {
+  /** Lobby preview: one gently waving snake in the given skin, no labels, transparent background. */
+  drawPreview(skinWire: number, now: number): void {
+    const { ctx } = this;
+    if (this.w === 0) this.resize();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, this.w, this.h);
+    const n = 40;
+    const pts: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const x = this.w * 0.84 - (i / (n - 1)) * this.w * 0.68;
+      const y = this.h / 2 + Math.sin(i * 0.18 - now / 320) * this.h * 0.14;
+      pts.push(x, y);
+    }
+    const angle = Math.atan2(
+      (pts[1] as number) - (pts[3] as number),
+      (pts[0] as number) - (pts[2] as number),
+    );
+    const scene: Scene = {
+      camX: 0,
+      camY: 0,
+      zoom: 1,
+      wallRadius: 0,
+      snakes: [],
+      selfId: 0,
+      pellets: [],
+      orbs: [],
+      names: new Map(),
+      now,
+    };
+    this.drawSnake(
+      { id: 7, flags: 0, mass: 12, angle, valueCents: 0n, points: pts, skin: skinWire },
+      scene,
+      false,
+    );
+  }
+
+  private drawSnake(sn: SnakeView, s: Scene, labels = true): void {
     const { ctx } = this;
     const pts = sn.points;
     const n = pts.length >> 1;
@@ -222,6 +258,7 @@ export class Renderer {
       ctx.setLineDash([]);
     }
 
+    if (!labels) return;
     // Gross carried value above the snake, visible to everyone in view.
     ctx.font = 'bold 18px system-ui, sans-serif';
     ctx.textAlign = 'center';

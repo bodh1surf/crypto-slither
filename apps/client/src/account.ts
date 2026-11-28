@@ -11,10 +11,12 @@ import {
   lamports,
   levelOf,
   microUsdPerSol,
+  skinById,
 } from '@arena/shared';
 import { t } from './copy/index.js';
 import type { CopyKey } from './copy/en.js';
 import { savedControlMode } from './touch.js';
+import { Renderer } from './render.js';
 import { previewVolume } from './audio.js';
 import { getSettings, updateSettings, type Quality } from './settings.js';
 
@@ -586,112 +588,158 @@ export class AccountUi {
     return table;
   }
 
-  /** Level bar and a top-5 board on the lobby panel. */
+  /** Fill the lobby: identity and level, leaderboard, wallet, skin preview, Discord. */
   private async renderLobbyExtras(): Promise<void> {
-    const box = document.getElementById('lobbyExtras');
-    if (!box) return;
-    if (!this.moneyEnabled) {
-      box.replaceChildren();
-      return;
-    }
-    const nodes: Node[] = [];
-    // Signed-in players use their account name; the guest name box is hidden.
-    const guestName = document.getElementById('name');
-    if (guestName) guestName.hidden = this.me !== null;
-    if (this.me) {
-      const me = this.me;
-      nodes.push(
-        el(
-          'div',
-          { className: 'lobby-name' },
-          el('strong', { textContent: me.displayName }),
-          el('button', {
-            className: 'link',
-            textContent: '✎',
-            title: t('editName'),
-            onclick: async () => {
-              const v = window.prompt(t('editName'), me.displayName);
-              if (v === null) return;
-              const r = await api<{ message?: string }>('/api/me/name', {
-                method: 'POST',
-                body: { displayName: v },
-              });
-              if (!r.ok) {
-                window.alert(r.data.message ?? t('editNameFailed'));
-                return;
-              }
-              await this.refresh();
-              this.onIdentityChange(); // reconnect so the new name is used in game
-            },
-          }),
-        ),
-      );
-      nodes.push(await this.walletBox());
-      const lv = levelOf(this.me.xp);
-      const fill = el('div', { className: 'fill' });
-      fill.style.width = `${Math.round((100 * lv.into) / lv.span)}%`;
-      nodes.push(
-        el(
-          'div',
-          { className: 'levelbar' },
-          `${t('levelShort', { level: String(lv.level) })} · ${t('xpProgress', { into: String(lv.into), span: String(lv.span) })}`,
-          el('div', { className: 'track' }, fill),
-        ),
-      );
-    }
-    const r = await api<Board>('/api/leaderboard?period=all');
-    if (r.ok) {
-      nodes.push(
-        el(
-          'div',
-          { className: 'mini-board' },
-          el('strong', {
-            textContent: `${t('leaderboard')} · ${r.data.players === 1 ? t('playerOne') : t('players', { n: r.data.players.toLocaleString() })}`,
-          }),
-          this.boardTable(r.data, 5),
-          el('button', {
-            className: 'link',
-            textContent: t('viewLeaderboard'),
-            onclick: () => void this.showLeaderboard('all'),
-          }),
-        ),
-      );
-    }
-    const lobby = await api<{ discordUrl: string | null }>('/api/lobby');
-    if (lobby.ok && lobby.data.discordUrl) {
-      nodes.push(
-        el('a', {
-          className: 'button discord',
-          href: lobby.data.discordUrl,
-          target: '_blank',
-          rel: 'noopener',
-          textContent: t('discord'),
-        }),
-      );
-    }
-    box.replaceChildren(...nodes);
-  }
+    const $ = (id: string): HTMLElement | null => document.getElementById(id);
+    const boardCard = $('boardCard');
+    const walletCard = $('walletCard');
+    const shopCard = $('shopCard');
+    const levelBox = $('levelBox');
+    const extras = $('lobbyExtras');
+    const guestName = $('name');
+    const nameBox = $('identityName');
+    const badge = $('lvlBadge');
+    if (!boardCard || !walletCard || !shopCard || !levelBox || !extras) return;
+    if (!guestName || !nameBox || !badge) return;
+    const me = this.moneyEnabled ? this.me : null;
 
-  private providers: Promise<{ google: boolean }> | null = null;
-  private async googleEnabled(): Promise<boolean> {
-    this.providers ??= api<{ google: boolean }>('/api/auth/providers').then((r) =>
-      r.ok ? r.data : { google: false },
+    // Identity: signed-in players use their account name (editable inline); guests type one.
+    guestName.hidden = me !== null;
+    nameBox.hidden = me === null;
+    const lv = levelOf(me?.xp ?? 0);
+    badge.textContent = String(lv.level);
+    if (me) this.renderIdentity(nameBox, me);
+    const fill = el('div');
+    fill.style.width = `${Math.round((100 * lv.into) / Math.max(1, lv.span))}%`;
+    levelBox.replaceChildren(
+      el(
+        'div',
+        { className: 'xp' },
+        el(
+          'div',
+          { className: 'labels' },
+          el('b', { textContent: t('levelShort', { level: String(lv.level) }) }),
+          el('span', {
+            textContent: t('xpProgress', { into: String(lv.into), span: String(lv.span) }),
+          }),
+          el('span', { textContent: t('levelShort', { level: String(lv.level + 1) }) }),
+        ),
+        el('div', { className: 'track' }, fill),
+      ),
     );
-    return (await this.providers).google;
+
+    // Leaderboard (public).
+    const board = this.moneyEnabled ? await api<Board>('/api/leaderboard?period=all') : null;
+    const rows = board?.ok ? board.data.rows.slice(0, 5) : [];
+    const players = board?.ok ? board.data.players : 0;
+    boardCard.replaceChildren(
+      el(
+        'h2',
+        { className: 'card-title' },
+        `🏆 ${t('leaderboard')}`,
+        el('span', {
+          className: 'chip',
+          textContent:
+            players === 1 ? t('playerOne') : t('players', { n: players.toLocaleString() }),
+        }),
+      ),
+      ...(rows.length === 0
+        ? [el('p', { className: 'empty', textContent: t('noWinners') })]
+        : rows.map((row) =>
+            el(
+              'div',
+              { className: 'board-row' },
+              el('span', { className: 'rank', textContent: String(row.rank) }),
+              el('span', { className: 'who', textContent: row.name }),
+              el('span', {
+                className: 'chip',
+                textContent: t('levelShort', { level: String(levelOf(row.xp).level) }),
+              }),
+              el('span', {
+                className: 'amt',
+                textContent: formatUsd(cents(BigInt(row.winningsCents))),
+              }),
+            ),
+          )),
+      el('button', {
+        className: 'secondary wide',
+        textContent: t('viewLeaderboard'),
+        disabled: !this.moneyEnabled,
+        onclick: () => void this.showLeaderboard('all'),
+      }),
+    );
+
+    // Wallet and appearance need the money side.
+    walletCard.hidden = !this.moneyEnabled;
+    shopCard.hidden = !this.moneyEnabled;
+    if (this.moneyEnabled) {
+      walletCard.replaceChildren(...(await this.walletCardContent(me)));
+      await this.renderShopCard(shopCard, me);
+    }
+
+    const lobby = this.moneyEnabled ? await api<{ discordUrl: string | null }>('/api/lobby') : null;
+    extras.replaceChildren(
+      ...(lobby?.ok && lobby.data.discordUrl
+        ? [
+            el('a', {
+              className: 'button discord',
+              href: lobby.data.discordUrl,
+              target: '_blank',
+              rel: 'noopener',
+              textContent: t('discord'),
+            }),
+          ]
+        : []),
+    );
   }
 
-  /** Lobby wallet shortcuts: balance in $ and SOL, copy address, refresh, add funds, withdraw. */
-  private async walletBox(): Promise<HTMLElement> {
-    const me = this.me as Me;
-    const usd = cents(BigInt(me.balanceCents));
+  /** Account name with an inline edit (Enter saves, Escape cancels). */
+  private renderIdentity(box: HTMLElement, me: Me): void {
+    const edit = el('button', { className: 'link', textContent: '✎', title: t('editName') });
+    box.replaceChildren(el('span', { textContent: me.displayName }), edit);
+    edit.onclick = () => {
+      const input = el('input', { value: me.displayName, maxLength: 16, ariaLabel: t('editName') });
+      const err = el('span', { className: 'error' });
+      const save = async (): Promise<void> => {
+        const r = await api<{ message?: string }>('/api/me/name', {
+          method: 'POST',
+          body: { displayName: input.value },
+        });
+        if (!r.ok) {
+          err.textContent = r.data.message ?? t('editNameFailed');
+          return;
+        }
+        await this.refresh();
+        this.onIdentityChange(); // reconnect so the new name is used in game
+      };
+      input.onkeydown = (e) => {
+        if (e.key === 'Enter') void save();
+        if (e.key === 'Escape') this.renderIdentity(box, me);
+      };
+      box.replaceChildren(
+        input,
+        el('button', {
+          className: 'link',
+          textContent: '✓',
+          title: t('save'),
+          onclick: () => void save(),
+        }),
+        err,
+      );
+      input.focus();
+      input.select();
+    };
+  }
+
+  private async walletCardContent(me: Me | null): Promise<Node[]> {
+    const usd = cents(BigInt(me?.balanceCents ?? '0'));
     const reserves = await api<{ priceMicroUsd: string | null }>('/api/reserves');
     const price =
       reserves.ok && reserves.data.priceMicroUsd
         ? microUsdPerSol(BigInt(reserves.data.priceMicroUsd))
         : null;
-    const sol = price ? formatSol(centsToLamportsFloor(usd, price)) : '';
     const copy = el('button', {
-      className: 'secondary small',
+      className: 'link',
       textContent: t('copyAddress'),
       onclick: async () => {
         const d = await api<{ address: string }>('/api/wallet/deposit');
@@ -701,36 +749,91 @@ export class AccountUi {
         }
       },
     });
-    return el(
-      'div',
-      { className: 'lobby-wallet' },
-      el('div', { className: 'bal-big', textContent: formatUsd(usd) }),
-      el('div', { className: 'muted', textContent: sol }),
-      el(
-        'div',
-        { className: 'row' },
-        copy,
+    const actions = me
+      ? el(
+          'span',
+          { className: 'actions' },
+          copy,
+          el('button', {
+            className: 'link',
+            textContent: t('refreshBalance'),
+            onclick: () => void this.refresh(),
+          }),
+        )
+      : el('span');
+    return [
+      el('h2', { className: 'card-title' }, `💰 ${t('wallet')}`, actions),
+      el('div', { className: 'wallet-big', textContent: formatUsd(usd) }),
+      el('div', {
+        className: 'wallet-sol',
+        textContent: price ? formatSol(centsToLamportsFloor(usd, price)) : '—',
+      }),
+      me
+        ? el(
+            'div',
+            { className: 'two' },
+            el('button', {
+              className: 'secondary',
+              textContent: t('addFunds'),
+              onclick: () => void this.showWallet(),
+            }),
+            el('button', {
+              className: 'primary',
+              textContent: t('withdrawShort'),
+              onclick: () => void this.showWallet(),
+            }),
+          )
+        : el('button', {
+            className: 'primary wide',
+            textContent: t('signInToDeposit'),
+            onclick: () => this.showAuth('signup'),
+          }),
+      el('p', { className: 'fee-line', textContent: t('lobbyFeeLine') }),
+    ];
+  }
+
+  private previewCanvas: HTMLCanvasElement | null = null;
+  private previewSkin = 0;
+
+  /** Live preview of the equipped skin, drawn with the game renderer itself. */
+  private async renderShopCard(card: HTMLElement, me: Me | null): Promise<void> {
+    if (me) {
+      const r = await api<{ equipped: string }>('/api/cosmetics');
+      this.previewSkin = r.ok ? (skinById(r.data.equipped)?.wireId ?? 0) : 0;
+    } else {
+      this.previewSkin = 0;
+    }
+    if (!this.previewCanvas) {
+      const canvas = el('canvas', { className: 'skin-preview' });
+      this.previewCanvas = canvas;
+      card.replaceChildren(
+        el('h2', { className: 'card-title' }, `🎨 ${t('appearance')}`),
+        canvas,
         el('button', {
-          className: 'secondary small',
-          textContent: t('refreshBalance'),
-          onclick: () => void this.refresh(),
+          className: 'secondary wide',
+          textContent: t('changeAppearance'),
+          onclick: () => (this.me ? void this.showSkins() : this.showAuth('signup')),
         }),
-      ),
-      el(
-        'div',
-        { className: 'row' },
-        el('button', {
-          className: 'primary small',
-          textContent: t('addFunds'),
-          onclick: () => void this.showWallet(),
-        }),
-        el('button', {
-          className: 'secondary small',
-          textContent: t('withdrawShort'),
-          onclick: () => void this.showWallet(),
-        }),
-      ),
+      );
+      requestAnimationFrame(() => {
+        const renderer = new Renderer(canvas);
+        const loop = (now: number): void => {
+          if (canvas.isConnected && canvas.offsetParent !== null) {
+            renderer.drawPreview(this.previewSkin, now);
+          }
+          requestAnimationFrame(loop);
+        };
+        requestAnimationFrame(loop);
+      });
+    }
+  }
+
+  private providers: Promise<{ google: boolean }> | null = null;
+  private async googleEnabled(): Promise<boolean> {
+    this.providers ??= api<{ google: boolean }>('/api/auth/providers').then((r) =>
+      r.ok ? r.data : { google: false },
     );
+    return (await this.providers).google;
   }
 
   /** First Google sign-in: finish signup with name, 18+ and Terms. */

@@ -170,6 +170,11 @@ export const en = {
   addFunds: 'Add funds',
   withdrawShort: 'Withdraw',
   discord: 'Discord',
+  appearance: 'Appearance',
+  changeAppearance: 'Change appearance',
+  signInToDeposit: 'Create an account to deposit',
+  lobbyFeeLine: 'We keep 10% of each cash-out (capped). Deposits and withdrawals in SOL.',
+  save: 'Save',
 
   // ---- Settings ----
   settings: 'Settings',
