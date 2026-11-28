@@ -33,6 +33,7 @@ export class Renderer {
   private w = 0;
   private h = 0;
   private dpr = 1;
+  private quality: 'high' | 'low' = 'high';
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
@@ -42,8 +43,15 @@ export class Renderer {
     window.addEventListener('resize', () => this.resize());
   }
 
+  /** 'low': device-pixel ratio 1, no glow, no background grid (for slower devices). */
+  setQuality(q: 'high' | 'low'): void {
+    if (q === this.quality) return;
+    this.quality = q;
+    this.resize();
+  }
+
   private resize(): void {
-    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.dpr = this.quality === 'low' ? 1 : Math.min(2, window.devicePixelRatio || 1);
     this.w = this.canvas.clientWidth;
     this.h = this.canvas.clientHeight;
     this.canvas.width = Math.floor(this.w * this.dpr);
@@ -62,7 +70,7 @@ export class Renderer {
     ctx.scale(scale, scale);
     ctx.translate(-s.camX, -s.camY);
 
-    this.drawGrid(s, scale);
+    if (this.quality === 'high') this.drawGrid(s, scale);
     this.drawWall(s);
 
     for (const p of s.pellets) {
@@ -75,8 +83,10 @@ export class Renderer {
     for (const o of s.orbs) {
       const r = 6 + Math.min(10, Math.sqrt(Number(o.valueCents)) * 1.5);
       ctx.fillStyle = '#f5c542';
-      ctx.shadowColor = '#f5c542';
-      ctx.shadowBlur = 12;
+      if (this.quality === 'high') {
+        ctx.shadowColor = '#f5c542';
+        ctx.shadowBlur = 12;
+      }
       ctx.beginPath();
       ctx.arc(o.x, o.y, r, 0, Math.PI * 2);
       ctx.fill();
@@ -130,7 +140,64 @@ export class Renderer {
     ctx.stroke();
   }
 
-  private drawSnake(sn: SnakeView, s: Scene): void {
+  /** Draw snakes on a transparent canvas with no labels (lobby decoration). */
+  drawFree(snakes: SnakeView[], now: number): void {
+    const { ctx } = this;
+    if (this.w === 0 || this.canvas.clientWidth !== this.w) this.resize();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, this.w, this.h);
+    const scene: Scene = {
+      camX: 0,
+      camY: 0,
+      zoom: 1,
+      wallRadius: 0,
+      snakes: [],
+      selfId: 0,
+      pellets: [],
+      orbs: [],
+      names: new Map(),
+      now,
+    };
+    for (const sn of snakes) this.drawSnake(sn, scene, false);
+  }
+
+  /** Lobby preview: one gently waving snake in the given skin, no labels, transparent background. */
+  drawPreview(skinWire: number, now: number): void {
+    const { ctx } = this;
+    if (this.w === 0) this.resize();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, this.w, this.h);
+    const n = 40;
+    const pts: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const x = this.w * 0.84 - (i / (n - 1)) * this.w * 0.68;
+      const y = this.h / 2 + Math.sin(i * 0.18 - now / 320) * this.h * 0.14;
+      pts.push(x, y);
+    }
+    const angle = Math.atan2(
+      (pts[1] as number) - (pts[3] as number),
+      (pts[0] as number) - (pts[2] as number),
+    );
+    const scene: Scene = {
+      camX: 0,
+      camY: 0,
+      zoom: 1,
+      wallRadius: 0,
+      snakes: [],
+      selfId: 0,
+      pellets: [],
+      orbs: [],
+      names: new Map(),
+      now,
+    };
+    this.drawSnake(
+      { id: 7, flags: 0, mass: 12, angle, valueCents: 0n, points: pts, skin: skinWire },
+      scene,
+      false,
+    );
+  }
+
+  private drawSnake(sn: SnakeView, s: Scene, labels = true): void {
     const { ctx } = this;
     const pts = sn.points;
     const n = pts.length >> 1;
@@ -161,10 +228,36 @@ export class Renderer {
     for (let i = 1; i < n; i++) ctx.lineTo(pts[i * 2] as number, pts[i * 2 + 1] as number);
     ctx.stroke();
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = `hsl(${hue} 75% 60%)`;
-    ctx.lineWidth = r * 1.2;
-    ctx.stroke();
-    if (skin.stripe > 0) {
+    if (this.quality === 'high' && n > 2) {
+      // Scales: shaded discs from tail to head, so each one overlaps the one behind it.
+      const d = Math.hypot(
+        (pts[2] as number) - (pts[0] as number),
+        (pts[3] as number) - (pts[1] as number),
+      );
+      const step = Math.max(1, Math.round((r * 0.75) / Math.max(1, d)));
+      for (let i = n - 1; i > 0; i -= step) {
+        const x = pts[i * 2] as number;
+        const y = pts[i * 2 + 1] as number;
+        const h = skin.stripe > 0 && Math.floor(i / skin.stripe) % 2 === 1 ? hueB : hue;
+        ctx.fillStyle = `hsl(${h} 68% 42%)`;
+        ctx.beginPath();
+        ctx.arc(x, y, r * 0.98, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `hsl(${h} 78% 58%)`;
+        ctx.beginPath();
+        ctx.arc(x - r * 0.12, y - r * 0.16, r * 0.7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `hsla(${h} 90% 80% / 0.35)`;
+        ctx.beginPath();
+        ctx.arc(x - r * 0.3, y - r * 0.38, r * 0.25, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      ctx.strokeStyle = `hsl(${hue} 75% 60%)`;
+      ctx.lineWidth = r * 1.2;
+      ctx.stroke();
+    }
+    if (skin.stripe > 0 && this.quality !== 'high') {
       // Stripes: every other run of `stripe` segments in the second hue.
       ctx.strokeStyle = `hsl(${hueB} 80% 58%)`;
       ctx.beginPath();
@@ -212,6 +305,7 @@ export class Renderer {
       ctx.setLineDash([]);
     }
 
+    if (!labels) return;
     // Gross carried value above the snake, visible to everyone in view.
     ctx.font = 'bold 18px system-ui, sans-serif';
     ctx.textAlign = 'center';

@@ -473,7 +473,9 @@ export type ClientControl =
   | { t: 'practice' }
   /** Choose the stake tier ($1 / $10 / $100) before playing. */
   | { t: 'selectTier'; tier: string }
-  | { t: 'leavePractice' };
+  | { t: 'leavePractice' }
+  /** While dead: watch the killer (or the richest snake) until the next respawn. */
+  | { t: 'spectate' };
 
 export type CashoutRejectReason =
   'not_alive' | 'already' | 'cooldown' | 'below_minimum' | 'invalid_amount' | 'unpaid_arena';
@@ -521,6 +523,8 @@ export type ServerControl =
     }
   | { t: 'entryRejected'; reason: EntryRejectReason }
   | { t: 'refunded'; cents: string; reason: 'server_fault' }
+  /** Who a dead player is now watching; snakeId 0 = nobody to watch. */
+  | { t: 'spectating'; snakeId: number; name: string | null }
   | {
       t: 'arena';
       tier: string;
@@ -579,6 +583,8 @@ export function parseClientControl(text: string): ClientControl | null {
         : null;
     case 'leavePractice':
       return { t: 'leavePractice' };
+    case 'spectate':
+      return { t: 'spectate' };
     default:
       return null;
   }

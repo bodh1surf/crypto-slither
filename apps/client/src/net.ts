@@ -26,6 +26,10 @@ export interface NetHandlers {
 export class Net {
   private ws: WebSocket | null = null;
   rttMs = 0;
+  /** True while the game socket is open. */
+  get connected(): boolean {
+    return this.ws?.readyState === WebSocket.OPEN;
+  }
   private pingTimer: number | null = null;
 
   constructor(
