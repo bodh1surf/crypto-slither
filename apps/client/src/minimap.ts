@@ -60,9 +60,16 @@ export class Minimap {
     ctx.beginPath();
     ctx.arc(SIZE / 2, SIZE / 2, r, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = THEME.wall;
+    ctx.strokeStyle = THEME.minimapFrame;
     ctx.lineWidth = 2;
     ctx.stroke();
+    ctx.strokeStyle = THEME.wall;
+    ctx.globalAlpha = 0.7;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(SIZE / 2, SIZE / 2, r - 3, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
     ctx.fillStyle = THEME.minimapDot;
     const n = f.dots.length >> 1;
     for (let i = 0; i < n; i++) {

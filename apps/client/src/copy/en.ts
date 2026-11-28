@@ -120,8 +120,8 @@ export const en = {
   noPayouts: 'No payouts yet.',
 
   // ---- Cashout ----
-  cashoutButton: 'Hold Q to cash out · you receive {net}',
-  cashoutButtonPractice: 'Hold Q (practice) · would receive {net}',
+  cashoutButton: 'Hold Q · you get {net}',
+  cashoutButtonPractice: 'Hold Q · practice {net}',
   cashedOutPractice:
     'Practice cash out: you would have received {net}. Nothing is paid in practice.',
   cashoutCounting: 'Keep holding… {secs}s · stay alive',

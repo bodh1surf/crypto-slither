@@ -426,3 +426,10 @@ The owner chose purple and asked for a complete UI upgrade. They also asked to c
   - **Practice tutorial:** three steps (steer, boost, cash out), shown once per browser. The last step states the fee: 10%, capped at $2, or $5 in the $100 game.
   - **Fee copy:** the client text now names the $10 game, not the old $5 one.
     - Assumption: the Terms (v1) still say "$1 and $5 arenas". Changing them means publishing Terms v2, which every player re-accepts, so that waits for the legal review rather than being edited in place.
+- **Polish pass after review:**
+  - Pellets use a curated violet/cyan/pink set with fainter halos, instead of a full rainbow.
+  - Classic snakes skip the gold hue band, because gold means money.
+  - In game the header keeps only sound, settings and sign-out; the top list shows five, plus your row when you're 6th–10th.
+  - The minimap has a violet frame and a thin red wall line.
+  - The cash-out label is shorter: "Hold Q · you get $X".
+  - The practice banner is a small pill at the top.

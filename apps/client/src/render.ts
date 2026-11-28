@@ -41,7 +41,13 @@ interface Particle {
   size: number;
 }
 
-const hueFor = (id: number): number => (id * 137.508) % 360;
+/** Per-snake hue for the Classic skin, skipping the gold band (gold means money). */
+const hueFor = (id: number): number => {
+  const h = (id * 137.508) % 360;
+  return h >= 28 && h <= 72 ? (h + 200) % 360 : h;
+};
+/** Pellet colours: a small curated set that sits well on violet, not a full rainbow. */
+const PELLET_HUES = [262, 285, 312, 190, 168, 220] as const;
 
 export class Renderer {
   private readonly ctx: CanvasRenderingContext2D;
@@ -139,15 +145,15 @@ export class Renderer {
     this.drawWall(s);
 
     for (const p of s.pellets) {
-      const hue = (Math.abs(p.x * 7 + p.y * 13) % 360).toFixed(0);
+      const hue = PELLET_HUES[Math.abs(Math.floor(p.x * 7 + p.y * 13)) % PELLET_HUES.length];
       const r = 3 + p.mass;
       if (high) {
-        ctx.fillStyle = `hsl(${hue} 85% 62% / 0.16)`;
+        ctx.fillStyle = `hsl(${hue} 85% 65% / 0.09)`;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r * 2.4, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, r * 2, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.fillStyle = `hsl(${hue} 75% 62%)`;
+      ctx.fillStyle = `hsl(${hue} 70% 66%)`;
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
       ctx.fill();

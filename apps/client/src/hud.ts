@@ -59,7 +59,12 @@ export class Hud {
     this.rank.textContent =
       m.rank === null ? '—' : t('hudRankOf', { rank: String(m.rank), of: String(m.of) });
     const title = div('title', t('hudTop'));
-    const rows = m.rows.map((r, i) => {
+    // Top five, plus your own row when you're further down.
+    const shown = m.rows.slice(0, 5).map((r, i) => ({ r, i }));
+    if (m.rank !== null && m.rank > 5 && m.rows[m.rank - 1]) {
+      shown.push({ r: m.rows[m.rank - 1] as (typeof m.rows)[number], i: m.rank - 1 });
+    }
+    const rows = shown.map(({ r, i }) => {
       const row = div(m.rank === i + 1 ? 'row you' : 'row');
       row.append(
         div('n', String(i + 1)),

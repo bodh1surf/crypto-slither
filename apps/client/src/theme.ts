@@ -17,7 +17,8 @@ export const THEME = {
   pupil: '#120d24',
   vignette: 'rgba(4, 2, 12, 0.6)',
   text: 'rgba(243, 240, 255, 0.85)',
-  minimapBg: 'rgba(19, 16, 42, 0.82)',
+  minimapBg: 'rgba(13, 10, 30, 0.85)',
+  minimapFrame: 'rgba(167, 139, 250, 0.55)',
   minimapDot: 'rgba(243, 240, 255, 0.75)',
   violet: '#8b5cf6',
 } as const;

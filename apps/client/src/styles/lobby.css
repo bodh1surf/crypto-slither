@@ -753,7 +753,7 @@ button.cta:hover {
 .hud-top {
   top: 64px;
   right: 16px;
-  width: 210px;
+  width: 190px;
   padding: 10px 12px;
 }
 .hud-top:empty {
@@ -1005,4 +1005,25 @@ body.touch .hud-top {
 }
 #menu:not([hidden]) ~ .tutorial {
   display: none;
+}
+
+/* In game the header keeps only sound, settings and sign-out; the rest belongs to the lobby. */
+#menu[hidden] ~ .account-bar .price-chip,
+#menu[hidden] ~ .account-bar .bal-chip,
+#menu[hidden] ~ .account-bar .icon-btn[aria-label='How to play'],
+#menu[hidden] ~ .account-bar .icon-btn[aria-label='FAQ'],
+#menu[hidden] ~ .account-bar button.primary.small,
+#menu[hidden] ~ .account-bar button.secondary.small {
+  display: none;
+}
+#practiceBanner {
+  top: 14px !important;
+  font-size: 12px;
+  border: 1px solid rgb(var(--info-rgb) / 0.5);
+  color: var(--info);
+  background: rgb(var(--bg-1-rgb) / 0.85) !important;
+  border-radius: 999px;
+}
+.kill-feed {
+  top: 52px !important;
 }
