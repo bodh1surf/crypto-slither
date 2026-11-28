@@ -461,6 +461,12 @@ export function decodeMinimap(bytes: Uint8Array): MinimapFrame | null {
 
 // ----------------------------------------------------------- Control (JSON)
 
+/**
+ * Practice difficulty. Training is clearly labelled as easier than real games; Real-speed
+ * matches the full bot count and skill. Paid games never have bots.
+ */
+export type PracticeDifficulty = 'training' | 'normal' | 'real';
+
 export type ClientControl =
   | { t: 'hello'; v: number; name: string; token?: string }
   | { t: 'ping'; c: number }
@@ -469,8 +475,8 @@ export type ClientControl =
   /** Start a cashout of everything carried (hold to cash out; release = cashoutCancel). */
   | { t: 'cashout' }
   | { t: 'cashoutCancel' }
-  /** Enter / leave the bots-only practice arena. */
-  | { t: 'practice' }
+  /** Enter / leave the bots-only practice arena, at a difficulty (default normal). */
+  | { t: 'practice'; difficulty?: PracticeDifficulty }
   /** Choose the stake tier ($1 / $10 / $100) before playing. */
   | { t: 'selectTier'; tier: string }
   | { t: 'leavePractice' }
@@ -554,6 +560,8 @@ export type ServerControl =
       paid: boolean;
       practice: boolean;
       stakeCents: string;
+      /** Practice only: how hard the bots are. */
+      difficulty?: PracticeDifficulty;
     };
 
 export const NAME_MAX = 16;
@@ -598,8 +606,12 @@ export function parseClientControl(text: string): ClientControl | null {
     }
     case 'cashoutCancel':
       return { t: 'cashoutCancel' };
-    case 'practice':
-      return { t: 'practice' };
+    case 'practice': {
+      const d = m['difficulty'];
+      return d === 'training' || d === 'normal' || d === 'real'
+        ? { t: 'practice', difficulty: d }
+        : { t: 'practice' };
+    }
     case 'selectTier':
       return typeof m['tier'] === 'string' && /^usd(1|10|100)$/.test(m['tier'])
         ? { t: 'selectTier', tier: m['tier'] }

@@ -109,6 +109,21 @@ describe('practice routing', () => {
   }
   const last = <T extends ServerControl['t']>(c: FakeConn, t: T) => c.last(t);
 
+  it('practice difficulty sets the bot count, and the player is told which one it is', () => {
+    const botsFor = (difficulty?: 'training' | 'normal' | 'real') => {
+      const { router, join } = setup();
+      const a = join();
+      router.control(a.player, difficulty ? { t: 'practice', difficulty } : { t: 'practice' });
+      const sessions = (router as unknown as { sessions: Map<unknown, { bots: unknown[] }> })
+        .sessions;
+      return { bots: sessions.get(a.player)?.bots.length, arena: last(a.conn, 'arena') };
+    };
+    expect(botsFor('training')).toMatchObject({ bots: 3, arena: { difficulty: 'training' } });
+    expect(botsFor('normal').bots).toBe(4); // 70% of 6
+    expect(botsFor('real').bots).toBe(6);
+    expect(botsFor().arena?.difficulty).toBe('normal'); // the default
+  });
+
   it('is refused while the flag is off', () => {
     const { router, join } = setup(false);
     const a = join();

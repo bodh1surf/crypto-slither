@@ -57,6 +57,7 @@
           <div id="tiers" class="tiers"></div>
           <button id="play" class="cta"></button>
           <button id="practice" class="outline" hidden></button>
+          <div id="practiceLevel" class="practice-level" hidden></div>
           <div id="pingChip" class="ping-chip"></div>
           <p id="controls" class="tip"></p>
         </section>
@@ -71,7 +72,12 @@
     <div id="death" class="panel" hidden>
       <h1 id="deathMsg"></h1>
       <p id="deathValue"></p>
+      <div id="replayBox" class="replay-box" hidden>
+        <canvas id="replay" class="replay"></canvas>
+        <span id="replayTag" class="replay-tag"></span>
+      </div>
       <div id="deathStats" class="death-stats"></div>
+      <p id="deathTip" class="death-tip" hidden></p>
       <button id="again"></button>
       <button id="spectate" class="secondary"></button>
       <button id="toLobby" class="secondary"></button><br />

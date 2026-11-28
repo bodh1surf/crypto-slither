@@ -41,6 +41,16 @@ interface Particle {
   size: number;
 }
 
+/** A short label that rises and fades in world space ("+$0.12" on a gold pickup). */
+interface Floater {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+}
+const FLOAT_MS = 900;
+
 /** Per-snake hue for the Classic skin, skipping the gold band (gold means money). */
 const hueFor = (id: number): number => {
   const h = (id * 137.508) % 360;
@@ -60,6 +70,9 @@ export class Renderer {
   /** Cosmetic only: a fixed-seed PRNG so effects never touch Math.random. */
   private readonly fx = new Rng(0x5eed);
   private vignette: CanvasGradient | null = null;
+  private floaters: Floater[] = [];
+  private shakeAmp = 0;
+  private readonly calm = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
@@ -104,6 +117,42 @@ export class Renderer {
     }
   }
 
+  /** "+$0.12" rising above a world point (shown in both qualities: it is information). */
+  floatText(x: number, y: number, text: string, color: string): void {
+    this.floaters.push({ x, y, text, color, life: 0 });
+    if (this.floaters.length > 12) this.floaters.shift();
+  }
+
+  /** A brief camera shake (a kill, a death). Off when the player prefers reduced motion. */
+  shake(strength: number): void {
+    if (this.calm.matches) return;
+    this.shakeAmp = Math.max(this.shakeAmp, strength);
+  }
+
+  private drawFloaters(dt: number, scale: number): void {
+    if (this.floaters.length === 0) return;
+    const { ctx } = this;
+    const rise = this.calm.matches ? 0 : 40;
+    ctx.font = `800 ${16 / scale}px Inter, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 4 / scale;
+    ctx.strokeStyle = THEME.bg0;
+    const keep: Floater[] = [];
+    for (const f of this.floaters) {
+      f.life += dt;
+      const k = f.life / FLOAT_MS;
+      if (k >= 1) continue;
+      const y = f.y - (rise * k) / scale;
+      ctx.globalAlpha = 1 - k * k;
+      ctx.strokeText(f.text, f.x, y);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, f.x, y);
+      keep.push(f);
+    }
+    ctx.globalAlpha = 1;
+    this.floaters = keep;
+  }
+
   private stepParticles(dt: number): void {
     const { ctx } = this;
     const keep: Particle[] = [];
@@ -128,19 +177,27 @@ export class Renderer {
 
   draw(s: Scene): void {
     const { ctx } = this;
+    // Re-measure if the canvas changed size (window resize, or first shown after being hidden).
+    if (this.canvas.clientWidth !== this.w || this.canvas.clientHeight !== this.h) this.resize();
     const scale = s.zoom * Math.min(1, Math.max(0.6, Math.min(this.w, this.h) / 900));
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = THEME.bg0;
     ctx.fillRect(0, 0, this.w, this.h);
 
-    ctx.save();
-    ctx.translate(this.w / 2, this.h / 2);
-    ctx.scale(scale, scale);
-    ctx.translate(-s.camX, -s.camY);
-
     const high = this.quality === 'high';
     const dt = this.lastNow === 0 ? 16 : Math.min(50, s.now - this.lastNow);
     this.lastNow = s.now;
+
+    ctx.save();
+    ctx.translate(this.w / 2, this.h / 2);
+    if (this.shakeAmp > 0.3) {
+      ctx.translate(this.fx.range(-1, 1) * this.shakeAmp, this.fx.range(-1, 1) * this.shakeAmp);
+      this.shakeAmp *= 0.86 ** (dt / 16);
+    } else {
+      this.shakeAmp = 0;
+    }
+    ctx.scale(scale, scale);
+    ctx.translate(-s.camX, -s.camY);
     if (high) this.drawGrid(s, scale);
     this.drawWall(s);
 
@@ -198,6 +255,7 @@ export class Renderer {
       this.drawSnake(sn, s);
     }
     if (high) this.stepParticles(dt);
+    this.drawFloaters(dt, scale);
 
     ctx.restore();
 

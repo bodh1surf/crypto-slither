@@ -1447,3 +1447,97 @@ button.cta {
 .dm-toast[hidden] {
   display: none;
 }
+
+/* Practice difficulty: a quiet segmented choice under the Practice button. */
+.practice-level[hidden] {
+  display: none;
+}
+.level-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.level-row button {
+  margin: 0;
+  padding: 7px 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--bg-2);
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+}
+.level-row button.selected {
+  color: var(--info);
+  border-color: var(--info);
+  background: rgb(var(--info-rgb) / 0.08);
+}
+.level-note {
+  margin: 6px 0 0;
+  font-size: 12px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+/* Kill replay on the death screen. */
+.replay-box {
+  position: relative;
+  margin: 4px 0 12px;
+}
+.replay-box[hidden] {
+  display: none;
+}
+.replay {
+  display: block;
+  width: 100%;
+  height: 170px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg-0);
+}
+.replay-tag {
+  position: absolute;
+  left: 10px;
+  top: 8px;
+  padding: 2px 8px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-strong);
+  background: rgb(var(--bg-0-rgb) / 0.7);
+  border-radius: 999px;
+}
+#death {
+  width: min(420px, 92vw);
+}
+
+/* First death only: where the gold went. */
+.death-tip[hidden] {
+  display: none;
+}
+.death-tip {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+  color: var(--text);
+  background: color-mix(in srgb, var(--gold) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--gold) 35%, transparent);
+  border-radius: 10px;
+}
+/* After a few Training runs: a gentle nudge towards Normal. */
+.level-hint {
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  color: var(--info);
+}
+
+/* Practice cash-out: the amount is muted, since it was never real money. */
+.death-stats .cashout-amount.practice {
+  color: var(--text-muted);
+  text-shadow: none;
+}

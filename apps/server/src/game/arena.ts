@@ -56,6 +56,7 @@ import {
   type MotionState,
   type Tier,
   type UsdCents,
+  type PracticeDifficulty,
 } from '@arena/shared';
 import { settleA } from '../money/settleA.js';
 import type { Logger } from '../logger.js';
@@ -140,6 +141,8 @@ export interface ArenaOptions {
   }) => void;
   /** Practice arena: bots only, nothing is paid, cashout countdown pays nothing. */
   practice?: boolean;
+  /** Practice only: shown to the player so the difficulty is never hidden. */
+  practiceDifficulty?: PracticeDifficulty;
   /** Statistical flags for human review (collusion etc.). */
   onSuspicious?: (kind: SuspicionKind, details: Record<string, unknown>) => void;
   /**
@@ -265,6 +268,7 @@ export class Arena implements GameHost {
       paid: this.paid,
       practice: this.practice,
       stakeCents: this.tier.stake.toString(),
+      ...(this.opts.practiceDifficulty ? { difficulty: this.opts.practiceDifficulty } : {}),
     });
     if (resumed && sn) {
       p.send({ t: 'spawned', snakeId: sn.id });

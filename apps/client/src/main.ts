@@ -28,11 +28,13 @@ import { icon } from './icons.js';
 import { TouchInput, useTouch } from './touch.js';
 import { CashoutUi } from './cashout.js';
 import { t } from './copy/index.js';
+import type { CopyKey } from './copy/en.js';
 import { DesktopInput } from './input.js';
 import { Interpolator } from './interp.js';
 import { Net } from './net.js';
 import { Predictor } from './predict.js';
-import { Renderer } from './render.js';
+import { Renderer, type Scene } from './render.js';
+import { KillReplay } from './killReplay.js';
 import { THEME } from './theme.js';
 import { Hud } from './hud.js';
 import { Dms } from './dms.js';
@@ -61,6 +63,8 @@ $('practiceBanner').textContent = t('practiceBanner');
 $('landscape').textContent = t('landscape');
 $('depositCta').textContent = t('depositCta');
 $('tagline').textContent = t('tagline');
+$('replayTag').textContent = t('replayTag');
+$('deathTip').textContent = t('deathTip');
 
 nameInput.placeholder = t('namePlaceholder');
 playBtn.textContent = t('play');
@@ -123,6 +127,7 @@ let divSamples: number[] = [];
 let massZoom = 1;
 let aliveSince: number | null = null;
 const hud = new Hud();
+const killReplay = new KillReplay();
 let camX = 0;
 let camY = 0;
 let kicked = false;
@@ -155,7 +160,14 @@ function connect(): void {
   net.connect(nameInput.value || 'Anonymous', sessionStorage.getItem('token'));
 }
 
-const cashoutUi = new CashoutUi((m) => net.control(m));
+const cashoutUi = new CashoutUi((m) => net.control(m), touchMode);
+/** Practice difficulty of the arena we are in (from the server), for the level-up hint. */
+let arenaDifficulty: string | undefined;
+/** Count finished Training runs; after a few, the lobby suggests Normal. */
+function noteRunEnded(): void {
+  if (!inPractice || arenaDifficulty !== 'training') return;
+  localStorage.setItem('trainingRuns', String(Number(localStorage.getItem('trainingRuns')) + 1));
+}
 
 function handleControl(m: ServerControl): void {
   cashoutUi.handle(m);
@@ -166,6 +178,8 @@ function handleControl(m: ServerControl): void {
       else sessionStorage.removeItem('token');
       break;
     case 'spawned':
+      killReplay.stop();
+      killReplay.clear();
       endSpectate();
       aliveSince = performance.now();
       selfId = m.snakeId;
@@ -175,10 +189,17 @@ function handleControl(m: ServerControl): void {
       break;
     case 'arena':
       inPractice = m.practice;
-      if (m.practice) maybeShowTutorial();
+      arenaDifficulty = m.difficulty;
+      if (m.practice) maybeShowTutorial(touchMode);
       if (!m.practice) currentTier = m.tier;
       renderTiers();
       $('practiceBanner').hidden = !m.practice;
+      if (m.practice && m.difficulty) {
+        $('practiceBanner').textContent = t('practiceBannerLevel', {
+          level: t(LEVEL_NAME[m.difficulty]),
+        });
+      }
+      renderPracticeLevel();
       practiceBtn.textContent = m.practice ? t('leavePractice') : t('practiceButton');
       break;
     case 'top':
@@ -189,7 +210,10 @@ function handleControl(m: ServerControl): void {
       break;
     case 'kill':
       hud.kill(m);
-      if (m.killer === myName()) sfx.kill();
+      if (m.killer === myName()) {
+        sfx.kill();
+        renderer.shake(5);
+      }
       break;
     case 'spectating':
       spectateId = m.snakeId;
@@ -198,7 +222,16 @@ function handleControl(m: ServerControl): void {
       break;
     case 'died': {
       aliveSince = null;
+      $('replayBox').hidden = !killReplay.play($<HTMLCanvasElement>('replay'));
       sfx.death();
+      renderer.shake(11);
+      noteRunEnded();
+      // Once per browser: say where the gold went and why cashing out matters.
+      {
+        const tip = $('deathTip');
+        tip.hidden = m.reason === 'disconnect' || localStorage.getItem('deathTipSeen') === '1';
+        if (!tip.hidden) localStorage.setItem('deathTipSeen', '1');
+      }
       // Sparks where we died: gold (the value spilled) and violet.
       renderer.burst(camX, camY, [THEME.gold, THEME.violet, THEME.gold], 48);
       selfId = 0;
@@ -249,23 +282,34 @@ function handleControl(m: ServerControl): void {
       aliveSince = null;
       predictor.reset();
       $('deathStats').replaceChildren();
+      $('deathValue').classList.remove('practice-value');
+      $('deathTip').hidden = true;
+      $('replayBox').hidden = true;
+      if (m.t === 'cashedOut') noteRunEnded();
+      killReplay.stop();
+      killReplay.clear();
       if (m.t === 'cashedOut') {
         // Success: a gold burst where the snake was, and the amount counting up.
         renderer.burst(camX, camY, [THEME.gold, THEME.gold, THEME.violet], 64);
         const big = document.createElement('div');
-        big.className = 'cashout-amount';
+        // Practice amounts are shown muted: they were never real money.
+        big.className = inPractice ? 'cashout-amount practice' : 'cashout-amount';
         $('deathStats').append(big);
         countUp(big, BigInt(m.netCents));
       }
       if (m.t === 'cashedOut' && inPractice) {
-        $('deathMsg').textContent = t('cashedOutTitle');
-        $('deathValue').textContent = t('cashedOutPractice', {
-          net: formatUsd(cents(BigInt(m.netCents))),
-        });
-        $('deathValue').classList.add('practice-value');
+        $('deathMsg').textContent = t('cashedOutPracticeTitle');
+        // The first practice cash-out spells out the fee and that real games are harder.
+        const first = localStorage.getItem('practiceCashoutSeen') !== '1';
+        localStorage.setItem('practiceCashoutSeen', '1');
+        $('deathValue').textContent = first
+          ? t('cashedOutPracticeFirst', {
+              net: formatUsd(cents(BigInt(m.netCents))),
+              rake: formatUsd(cents(BigInt(m.rakeCents))),
+            })
+          : t('cashedOutPractice', { net: formatUsd(cents(BigInt(m.netCents))) });
         $('depositCta').hidden = false;
       } else if (m.t === 'cashedOut') {
-        $('deathValue').classList.remove('practice-value');
         $('depositCta').hidden = true;
         $('deathMsg').textContent = t('cashedOutTitle');
         $('deathValue').textContent = t('cashedOutMsg', {
@@ -390,7 +434,15 @@ function frame(now: number): void {
   const ownView = lastSnap?.snakes.find((x) => x.id === selfId);
   // Gold picked up: the server raised our value.
   const ownValue = selfId !== 0 && ownView ? ownView.valueCents : null;
-  if (ownValue !== null && lastOwnValue !== null && ownValue > lastOwnValue) sfx.pickup();
+  if (ownValue !== null && lastOwnValue !== null && ownValue > lastOwnValue) {
+    sfx.pickup();
+    renderer.floatText(
+      camX,
+      camY - 48,
+      `+${formatUsd(cents(ownValue - lastOwnValue))}`,
+      THEME.gold,
+    );
+  }
   lastOwnValue = ownValue;
   hud.update(
     selfId !== 0 && ownView ? ownView.valueCents : null,
@@ -406,7 +458,7 @@ function frame(now: number): void {
   const mass = selfId !== 0 ? (predictor.state?.mass ?? 0) : 0;
   const targetZoom = Math.max(0.78, Math.min(1, 1 / (1 + Math.max(0, Math.sqrt(mass) - 8) * 0.02)));
   massZoom += (targetZoom - massZoom) * 0.04;
-  renderer.draw({
+  const scene: Scene = {
     camX,
     camY,
     zoom: input.zoom * massZoom,
@@ -418,7 +470,9 @@ function frame(now: number): void {
     orbs: lastOrbs,
     names,
     now,
-  });
+  };
+  renderer.draw(scene);
+  killReplay.record(scene);
   const div = predictor.lastDivergencePx;
   const pxPerMs = SPEED_PER_TICK / TICK_MS;
   overlay.textContent =
@@ -498,6 +552,7 @@ function refreshFlags(): void {
     )
     .then((f) => {
       practiceBtn.hidden = !f.practiceArena;
+      renderPracticeLevel();
       tierFlags = { tier10: f.tier10, tier100: f.tier100 };
       renderTiers();
     })
@@ -527,12 +582,60 @@ function renderTiers(): void {
   );
 }
 refreshFlags();
+// Practice difficulty: new players start in Training; the choice is remembered.
+type Level = 'training' | 'normal' | 'real';
+const LEVELS: [Level, CopyKey, CopyKey][] = [
+  ['training', 'levelTraining', 'levelTrainingNote'],
+  ['normal', 'levelNormal', 'levelNormalNote'],
+  ['real', 'levelReal', 'levelRealNote'],
+];
+const LEVEL_NAME: Record<Level, CopyKey> = {
+  training: 'levelTraining',
+  normal: 'levelNormal',
+  real: 'levelReal',
+};
+let practiceLevel: Level = ((): Level => {
+  const v = localStorage.getItem('practiceDifficulty');
+  return v === 'normal' || v === 'real' ? v : 'training';
+})();
+function renderPracticeLevel(): void {
+  const box = $('practiceLevel');
+  box.hidden = practiceBtn.hidden || inPractice;
+  const row = document.createElement('div');
+  row.className = 'level-row';
+  row.setAttribute('role', 'radiogroup');
+  row.setAttribute('aria-label', t('practiceButton'));
+  for (const [id, label] of LEVELS) {
+    const b = document.createElement('button');
+    b.textContent = t(label);
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-checked', String(id === practiceLevel));
+    b.classList.toggle('selected', id === practiceLevel);
+    b.onclick = () => {
+      practiceLevel = id;
+      localStorage.setItem('practiceDifficulty', id);
+      renderPracticeLevel();
+    };
+    row.append(b);
+  }
+  const note = document.createElement('p');
+  note.className = 'level-note';
+  const chosen = LEVELS.find((l) => l[0] === practiceLevel);
+  note.textContent = chosen ? t(chosen[2]) : '';
+  box.replaceChildren(row, note);
+  if (practiceLevel === 'training' && Number(localStorage.getItem('trainingRuns')) >= 3) {
+    const hint = document.createElement('p');
+    hint.className = 'level-hint';
+    hint.textContent = t('levelUpHint');
+    box.append(hint);
+  }
+}
 practiceBtn.addEventListener('click', () => {
   if (inPractice) {
     net.control({ t: 'leavePractice' });
     return;
   }
-  net.control({ t: 'practice' });
+  net.control({ t: 'practice', difficulty: practiceLevel });
   window.setTimeout(() => net.control({ t: 'respawn' }), 100);
 });
 

@@ -355,8 +355,11 @@ button.secondary {
 body.touch button.cashout {
   right: 14px;
   bottom: 132px;
-  font-size: 18px;
-  padding: 16px 18px;
+  font-size: 17px;
+  line-height: 1.25;
+  padding: 12px 18px;
+  /* Two short lines ("Hold to cash out" / the amount) keep the button narrow on phones. */
+  white-space: pre-line;
 }
 body.touch .account-bar {
   font-size: 16px;

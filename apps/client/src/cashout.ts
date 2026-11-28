@@ -46,7 +46,11 @@ export class CashoutUi {
   /** Called when the balance may have changed (cashout, refund). */
   onBalanceChange: () => void = () => {};
 
-  constructor(private readonly send: Send) {
+  constructor(
+    private readonly send: Send,
+    /** Touch devices have no Q key: the button says "Hold to cash out". */
+    private readonly touch = false,
+  ) {
     this.btn = document.createElement('button');
     this.btn.className = 'cashout primary';
     this.btn.hidden = true;
@@ -188,8 +192,13 @@ export class CashoutUi {
     }
     // Net, not gross: what the player actually receives.
     const net = formatUsd(estimateNet(this.carried, this.tier));
-    this.btn.textContent = this.practice
-      ? t('cashoutButtonPractice', { net })
-      : t('cashoutButton', { net });
+    const key: CopyKey = this.practice
+      ? this.touch
+        ? 'cashoutButtonPracticeTouch'
+        : 'cashoutButtonPractice'
+      : this.touch
+        ? 'cashoutButtonTouch'
+        : 'cashoutButton';
+    this.btn.textContent = t(key, { net });
   }
 }

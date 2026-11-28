@@ -32,6 +32,32 @@ function setup(n: number, seed = 1) {
   return { arena, sessions, ps };
 }
 
+describe('spawn shield', () => {
+  it('lasts 1.5 s and makes the snake intangible', () => {
+    const { arena, ps } = setup(2);
+    const [a, b] = ps as [(typeof ps)[0], (typeof ps)[0]];
+    place(arena, b.snake, 200, 0, 0);
+    b.snake.protectedUntil = arena.tickNo + SPAWN_PROTECTION_TICKS;
+    place(arena, a.snake, 100, 30, -Math.PI / 2);
+    arena.tick();
+    arena.tick();
+    // b is intangible, so a passes through.
+    expect(arena.snakes.has(a.snake.id)).toBe(true);
+    expect(SPAWN_PROTECTION_TICKS).toBe(30);
+  });
+
+  it('a freshly spawned snake is shielded, and boosting ends it early', () => {
+    const { arena, sessions } = makeArena(4);
+    const p = joinPlayer(arena, sessions);
+    const sn = arena.spawn(p.player);
+    expect(arena.isProtected(sn)).toBe(true);
+    sn.motion.mass = 500; // long enough to boost (a brand-new snake is too short)
+    arena.input(p.player, { seq: 1, angle: sn.motion.angle, boost: true });
+    arena.tick();
+    expect(arena.isProtected(sn)).toBe(false);
+  });
+});
+
 describe('collision', () => {
   it('head into another body kills the attacker and credits the body owner', () => {
     const { arena, ps } = setup(2);
@@ -99,14 +125,6 @@ describe('collision', () => {
     arena.tick();
     expect(a.conn.last('died')?.reason).toBe('wall');
     expect(arena.snakes.has(b.snake.id)).toBe(true);
-  });
-});
-
-describe('spawn protection', () => {
-  it('is gone: a new snake is vulnerable immediately', () => {
-    const { arena, ps } = setup(1);
-    expect(SPAWN_PROTECTION_TICKS).toBe(0);
-    expect(arena.isProtected(ps[0]!.snake)).toBe(false);
   });
 });
 

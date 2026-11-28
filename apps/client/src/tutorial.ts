@@ -6,14 +6,15 @@
 import { t } from './copy/index.js';
 import type { CopyKey } from './copy/en.js';
 
-const STEPS: [CopyKey, CopyKey][] = [
-  ['tutorial1Title', 'tutorial1Body'],
-  ['tutorial2Title', 'tutorial2Body'],
-  ['tutorial3Title', 'tutorial3Body'],
+const STEPS: [CopyKey, CopyKey, CopyKey][] = [
+  ['tutorial1Title', 'tutorial1Body', 'tutorial1BodyTouch'],
+  ['tutorial2Title', 'tutorial2Body', 'tutorial2BodyTouch'],
+  ['tutorial3Title', 'tutorial3Body', 'tutorial3BodyTouch'],
 ];
 const KEY = 'tutorialDone';
 
-export function maybeShowTutorial(): void {
+/** `touch`: word the steps for the on-screen controls instead of mouse and keys. */
+export function maybeShowTutorial(touch = false): void {
   if (localStorage.getItem(KEY) === '1' || document.querySelector('.tutorial')) return;
   const card = document.createElement('div');
   card.className = 'tutorial';
@@ -21,14 +22,14 @@ export function maybeShowTutorial(): void {
   card.setAttribute('aria-live', 'polite');
   let i = 0;
   const render = (): void => {
-    const [title, body] = STEPS[i] as [CopyKey, CopyKey];
+    const [title, body, bodyTouch] = STEPS[i] as [CopyKey, CopyKey, CopyKey];
     const step = document.createElement('div');
     step.className = 'step';
     step.textContent = t('tutorialStep', { n: String(i + 1) });
     const h = document.createElement('b');
     h.textContent = t(title);
     const p = document.createElement('p');
-    p.textContent = t(body);
+    p.textContent = t(touch ? bodyTouch : body);
     const next = document.createElement('button');
     next.className = 'primary small';
     next.textContent = i < STEPS.length - 1 ? t('tutorialNext') : t('tutorialDone');

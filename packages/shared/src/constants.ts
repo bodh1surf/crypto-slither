@@ -69,8 +69,11 @@ export const WALL_CONTRACT_TICKS = ticksFromSeconds(4);
 export const WALL_GROW_TICKS = ticksFromSeconds(2);
 
 // ---- Spawn ----
-/** Spawn protection removed (owner decision, parity): new snakes are vulnerable at once. */
-export const SPAWN_PROTECTION_TICKS = 0;
+/**
+ * Spawn shield (owner decision, 28 Nov 2026, reversing the parity removal): a new snake is
+ * intangible and wall-immune for 1.5 s, or until it boosts. Instant deaths drove new players away.
+ */
+export const SPAWN_PROTECTION_TICKS = ticksFromSeconds(1.5);
 export const SPAWN_CANDIDATES_MIN = 25;
 export const SPAWN_CANDIDATES_MAX = 30;
 export const SPAWN_WALL_MARGIN_FRACTION = 0.15;

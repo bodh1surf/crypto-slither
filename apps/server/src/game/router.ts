@@ -8,7 +8,7 @@
  * is a full arena simulation.
  */
 import { randomInt } from 'node:crypto';
-import { Chance, type ClientControl, type InputMsg } from '@arena/shared';
+import { Chance, type ClientControl, type InputMsg, type PracticeDifficulty } from '@arena/shared';
 import type { Logger } from '../logger.js';
 import type { Player } from '../net/sessions.js';
 import { Arena } from './arena.js';
@@ -27,6 +27,16 @@ interface Session {
   arena: Arena;
   bots: Bot[];
 }
+
+/**
+ * How practice bots scale with difficulty: a share of the configured bot count, and of
+ * their skill (look-ahead, reaction, aggression). Real-speed is the full configuration.
+ */
+export const PRACTICE_LEVELS: Record<PracticeDifficulty, { bots: number; skill: number }> = {
+  training: { bots: 0.4, skill: 0.35 },
+  normal: { bots: 0.7, skill: 0.7 },
+  real: { bots: 1, skill: 1 },
+};
 
 export class GameRouter implements GameHost {
   private readonly sessions = new Map<Player, Session>();
@@ -114,7 +124,7 @@ export class GameRouter implements GameHost {
   }
 
   control(p: Player, m: ClientControl): void {
-    if (m.t === 'practice') return this.start(p);
+    if (m.t === 'practice') return this.start(p, m.difficulty ?? 'normal');
     if (m.t === 'selectTier') return this.selectTier(p, m.tier);
     if (m.t === 'leavePractice') {
       if (this.sessions.has(p)) {
@@ -128,7 +138,7 @@ export class GameRouter implements GameHost {
     this.arenaOf(p).control(p, m);
   }
 
-  private start(p: Player): void {
+  private start(p: Player, difficulty: PracticeDifficulty): void {
     if (this.sessions.has(p)) return;
     if (
       !this.opts.enabled ||
@@ -144,8 +154,14 @@ export class GameRouter implements GameHost {
       seed,
       log: this.log,
       practice: true,
+      practiceDifficulty: difficulty,
     });
-    const bots = makeBots(this.opts.bots, this.opts.skill, new Chance(seed));
+    const level = PRACTICE_LEVELS[difficulty];
+    const bots = makeBots(
+      Math.max(3, Math.round(this.opts.bots * level.bots)),
+      this.opts.skill * level.skill,
+      new Chance(seed),
+    );
     for (const b of bots) {
       arena.join(b.player, false);
       arena.spawn(b.player);
@@ -153,7 +169,7 @@ export class GameRouter implements GameHost {
     this.sessions.set(p, { arena, bots });
     arena.join(p, false);
     this.log.info(
-      { arena: `practice-${this.nextId - 1}`, seed, bots: bots.length },
+      { arena: `practice-${this.nextId - 1}`, seed, bots: bots.length, difficulty },
       'practice session started',
     );
   }

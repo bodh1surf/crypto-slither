@@ -497,3 +497,29 @@ The owner chose unique display names, so a name now identifies exactly one playe
 - **Database pool:**
   - An idle connection dropped by the database used to crash the whole game server, because the pool's error event was unhandled. It's now logged, and the pool reconnects.
   - This was found when a stray process cleanup reset the dev database's connections, and it's now tested.
+
+## Fairness and onboarding (2026-11-28)
+
+- **Spawn shield is back: 1.5 s.**
+  - The owner reversed the earlier parity decision. A new snake can't be killed and can't kill for 1.5 s (`SPAWN_PROTECTION_TICKS`).
+  - Boosting ends the shield early, so it can't be used to attack.
+  - Tested in `arena.test.ts`.
+- **Practice difficulty: Training, Normal and Real-speed.**
+  - The client sends `{t:'practice', difficulty}`. The server scales the practice bot count and skill by `PRACTICE_LEVELS` in `router.ts`:
+    - Training: 40% of the bots at 35% skill.
+    - Normal: 70% of the bots at 70% skill (also the default when no difficulty is sent).
+    - Real-speed: the full configuration.
+  - The level is always shown: on the picker, its note, and the in-game practice banner. Training says plainly that it is easier than real games.
+  - New players start in Training. After three finished Training runs the lobby suggests Normal.
+  - Paid games never have bots; this only changes practice.
+- **Kill replay.**
+  - The client keeps the last 3 seconds of what the player saw, about 20 frames a second, and loops it on the death screen.
+  - It only replays data the client already had, so it reveals nothing new about other players and needs nothing from the server.
+- **Onboarding touches, all honest by design:**
+  - **First death (once per browser):** a tip says the gold spilled for other snakes to collect, and that only what you cash out is yours.
+  - **First practice cash-out:** says nothing is paid, what a real $1 game would have paid after the fee, and that real games against people are harder.
+    - The practice amount is shown muted, never in money gold.
+  - **Floating "+$X"** above the snake on every gold pickup.
+  - **Screen shake:** a short shake on your kill and your death. It's off under reduced motion, as is the rise of the floating amount.
+  - **Touch wording:** the touch cash-out button reads "Hold to cash out" on two short lines, and the tutorial steps describe the on-screen controls. The fee is still stated in the last step.
+- **Declined:** making practice deliberately easy without saying so (a "false sense of security"). Every difficulty is labelled, and the easier one says it is easier.

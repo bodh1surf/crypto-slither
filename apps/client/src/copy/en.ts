@@ -77,11 +77,18 @@ export const en = {
   tutorial3Title: 'Cash out',
   tutorial3Body:
     'Hold Q for 3 seconds to cash out what you carry. In real games we keep 10% of each cash-out (capped at $2, or $5 in the $100 game).',
+  tutorial1BodyTouch: 'Drag anywhere to steer. Eat the glowing dots to grow.',
+  tutorial2BodyTouch: 'Hold the Boost button to speed up. Boosting makes you shorter.',
+  tutorial3BodyTouch:
+    'Hold the cash-out button for 3 seconds to cash out what you carry. In real games we keep 10% of each cash-out (capped at $2, or $5 in the $100 game).',
   tutorialNext: 'Next',
   tutorialDone: 'Got it',
   tutorialStep: 'Step {n} of 3',
   toLobby: 'Lobby',
   statAlive: 'Time alive',
+  replayTag: 'Replay · last 3 s',
+  deathTip:
+    'Tip: your gold spilled where you died, for other snakes to collect. Only what you cash out is yours, so cash out before you take big risks.',
   statKills: 'Kills',
   statPeak: 'Peak value',
   spectating: 'Watching {name}',
@@ -177,13 +184,18 @@ export const en = {
   // ---- Cashout ----
   cashoutButton: 'Hold Q · you get {net}',
   cashoutButtonPractice: 'Hold Q · practice {net}',
+  cashoutButtonTouch: 'Hold to cash out\nyou get {net}',
+  cashoutButtonPracticeTouch: 'Hold to cash out\npractice {net}',
   cashedOutPractice:
     'Practice cash out: you would have received {net}. Nothing is paid in practice.',
+  cashedOutPracticeFirst:
+    'Nothing is paid in practice. In a real $1 game this would have paid {net} after the {rake} fee. Real games are against people, so expect them to be harder.',
   cashoutCounting: 'Keep holding… {secs}s · stay alive',
   cashoutCooldown: 'Cash out (wait…)',
   cashoutMin: 'Cash out from $0.50',
   cashedOutMsg: 'Cashed out {gross}: fee {rake}, you received {net}.',
   cashedOutTitle: 'Cashed out',
+  cashedOutPracticeTitle: 'Practice cash-out',
   refundedTitle: 'Server problem: refunded',
   refundedMsg: 'Server problem: {value} credited to your balance, no fee.',
   cashoutReject_not_alive: 'You need a live snake to cash out.',
@@ -206,6 +218,14 @@ export const en = {
   leavePractice: 'Leave practice',
   minimapToggle: 'Show or hide the minimap',
   practiceBanner: 'Practice arena: bots only, nothing is paid.',
+  practiceBannerLevel: 'Practice · {level}: bots only, nothing is paid.',
+  levelTraining: 'Training',
+  levelNormal: 'Normal',
+  levelReal: 'Real-speed',
+  levelTrainingNote: 'Training bots are slower and fewer: easier than real games.',
+  levelNormalNote: 'Normal bots are a step below real games.',
+  levelRealNote: 'Real-speed bots play at full strength, closest to real games.',
+  levelUpHint: 'Ready for more? Normal is closer to real games.',
   depositCta: 'Play for real: deposit',
   boost: 'BOOST',
 
