@@ -353,3 +353,8 @@ A review of the money code before merging found five issues. Each fix has a test
 ## Minimap restored (2026-11-27)
 
 The parity pass removed the minimap, but the competitor has one, practice included, so it is back. It works as before: top-left, drawn from a server frame delayed 2.5 s, heads only (no values on the wire), and a crown on the snake carrying the most. It collapses to a button on touch screens. It now shows in the practice arena too.
+
+## Settings menu and spectate (2026-11-28)
+
+- **Settings** (top bar, saved in the browser only): master volume, cash-out / death / countdown sounds on or off, graphics quality (Low: device-pixel ratio 1, no orb glow, no background grid), the connection stats overlay (now off by default) and the controls choice, which moved here from the top bar.
+- **Spectate:** the death screen has a Spectate button. The server points a dead player's view at their killer if alive, else the snake carrying the most, and switches when that snake is gone; it ends on respawn. The client follows that snake with the camera. Assumption: watching another snake's live area is normal for this genre; it gives no more than a live player near them would see.

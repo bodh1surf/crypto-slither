@@ -180,6 +180,9 @@ export class Arena implements GameHost {
   private readonly byPlayer = new Map<Player, Snake>();
   private readonly players = new Set<Player>();
   private readonly lastDeath = new Map<Player, { x: number; y: number }>();
+  /** Dead players' last killer (snake id), and who they are spectating (snake id). */
+  private readonly killedBy = new Map<Player, number>();
+  private readonly spectating = new Map<Player, number>();
   private readonly pellets = new Map<number, Pellet>();
   private readonly orbs = new Map<number, Orb>(); // insertion order == expiry order
   private readonly pelletGrid = new ItemGrid<Pellet>(ITEM_CELL);
@@ -317,6 +320,9 @@ export class Arena implements GameHost {
         sn.cashoutCooldownUntil = this.tickNo + CASHOUT_RECLICK_COOLDOWN_TICKS;
         p.send({ t: 'cashoutCancelled', cooldownUntilTick: sn.cashoutCooldownUntil });
       }
+    } else if (m.t === 'spectate') {
+      if (this.byPlayer.has(p)) return; // only while dead
+      this.spectate(p, this.killedBy.get(p));
     } else if (m.t === 'telemetry') {
       p.telemetry.lastDivergencePx = m.divergencePx;
       p.telemetry.maxDivergencePx = Math.max(p.telemetry.maxDivergencePx, m.divergencePx);
@@ -606,6 +612,21 @@ export class Arena implements GameHost {
     for (const p of this.players) p.conn?.sendBinary(frame.bytes);
   }
 
+  /**
+   * Point a dead player's view at `preferId` if that snake is alive, else at the snake
+   * carrying the most. Tells the player who they are watching (0 = nobody).
+   */
+  private spectate(p: Player, preferId: number | undefined): Snake | undefined {
+    let target = preferId !== undefined ? this.snakes.get(preferId) : undefined;
+    if (!target) {
+      for (const s of this.snakes.values()) if (!target || s.value > target.value) target = s;
+    }
+    if (target) this.spectating.set(p, target.id);
+    else this.spectating.delete(p);
+    p.send({ t: 'spectating', snakeId: target?.id ?? 0, name: target?.player.name ?? null });
+    return target;
+  }
+
   /** End a practice arena silently (play value only; nothing to refund). */
   dispose(): void {
     this.frozen = true;
@@ -681,6 +702,7 @@ export class Arena implements GameHost {
     stakeIn: UsdCents = cents(PLAY_VALUE_CENTS),
     accountId: bigint | null = null,
   ): Snake {
+    this.spectating.delete(p);
     const bodies: BodyRef[] = [...this.snakes.values()].map((s) => s.motion);
     const rng = this.chance.stream(CHANCE_STREAMS.spawn);
     const choice = chooseSpawn(
@@ -947,6 +969,8 @@ export class Arena implements GameHost {
     this.lifeEnded(sn, false);
     const head = { x: sn.motion.points[0] as number, y: sn.motion.points[1] as number };
     this.lastDeath.set(sn.player, head);
+    if (killer) this.killedBy.set(sn.player, killer.id);
+    else this.killedBy.delete(sn.player);
     this.replay.write({
       k: 'death',
       tick: this.tickNo,
@@ -1178,6 +1202,8 @@ export class Arena implements GameHost {
       if (sn) this.kill(sn, 'disconnect', null);
       this.players.delete(p);
       this.lastDeath.delete(p);
+      this.killedBy.delete(p);
+      this.spectating.delete(p);
       this.known.delete(p);
       this.slots.delete(p);
       this.opts.onPlayerGone?.(p);
@@ -1259,9 +1285,13 @@ export class Arena implements GameHost {
         cx = own.motion.points[0] as number;
         cy = own.motion.points[1] as number;
       } else {
+        let watched = this.spectating.has(p)
+          ? this.snakes.get(this.spectating.get(p) ?? 0)
+          : undefined;
+        if (this.spectating.has(p) && !watched) watched = this.spectate(p, undefined); // target gone
         const ld = this.lastDeath.get(p) ?? { x: 0, y: 0 };
-        cx = ld.x;
-        cy = ld.y;
+        cx = watched ? (watched.motion.points[0] as number) : ld.x;
+        cy = watched ? (watched.motion.points[1] as number) : ld.y;
       }
       ids.length = 0;
       const st = ++this.stamp;

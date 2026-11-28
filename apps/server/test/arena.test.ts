@@ -276,3 +276,42 @@ describe('invariants', () => {
     expect(cents(0n)).toBe(0n);
   });
 });
+
+describe('spectate', () => {
+  it('a dead player watches the richest snake, switches when it is gone, and stops on respawn', () => {
+    const { arena, sessions } = makeArena(3);
+    const a = joinPlayer(arena, sessions, 'a');
+    const b = joinPlayer(arena, sessions, 'b');
+    const c = joinPlayer(arena, sessions, 'c');
+    const sa = arena.spawn(a.player);
+    const sb = arena.spawn(b.player);
+    const sc = arena.spawn(c.player);
+    sb.value = 500n as typeof sb.value; // richest
+    sc.value = 200n as typeof sc.value;
+    sb.protectedUntil = sc.protectedUntil = Number.MAX_SAFE_INTEGER;
+    sb.motion.points = createBody(300, 0, Math.PI / 2, 100);
+    sc.motion.points = createBody(-300, 0, -Math.PI / 2, 100);
+    sa.protectedUntil = 0;
+    sa.motion.points = createBody(arena.wall.radius + 50, 0, 0, 100);
+    arena.tick(); // a dies on the wall: no killer, so the richest is watched
+    expect(arena.snakes.has(sa.id)).toBe(false);
+    arena.control(a.player, { t: 'spectate' });
+    expect(a.conn.last('spectating')).toMatchObject({ snakeId: sb.id, name: 'b' });
+    arena.tick();
+    expect(a.conn.snaps.at(-1)?.snakes.some((s) => s.id === sb.id)).toBe(true);
+    // The watched snake dies: the view moves to the next richest.
+    sb.protectedUntil = 0;
+    sb.motion.points = createBody(arena.wall.radius + 50, 0, 0, 100);
+    arena.tick();
+    arena.tick();
+    expect(arena.snakes.has(sb.id)).toBe(false);
+    expect(a.conn.last('spectating')).toMatchObject({ snakeId: sc.id, name: 'c' });
+    // Spectating is only for the dead, and ends with a new life.
+    arena.control(c.player, { t: 'spectate' });
+    expect(c.conn.last('spectating')).toBeUndefined();
+    arena.spawn(a.player);
+    const before = a.conn.json.length;
+    arena.tick();
+    expect(a.conn.json.slice(before).some((m) => m.t === 'spectating')).toBe(false);
+  });
+});

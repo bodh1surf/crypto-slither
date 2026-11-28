@@ -176,6 +176,28 @@
         width: auto;
         margin: 0;
       }
+      #spectateBar {
+        position: fixed;
+        left: 50%;
+        bottom: 24px;
+        transform: translateX(-50%);
+        background: rgba(15, 20, 32, 0.92);
+        border: 1px solid #263048;
+        border-radius: 12px;
+        box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+        font-size: 14px;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 10px 14px;
+        z-index: 5;
+      }
+      #spectateBar button {
+        margin: 0;
+      }
+      #spectateBar[hidden] {
+        display: none;
+      }
       .modal-box {
         max-width: min(520px, 92vw);
         max-height: 86dvh;
@@ -486,8 +508,13 @@
     <div id="death" class="panel" hidden>
       <h1 id="deathMsg"></h1>
       <p id="deathValue"></p>
-      <button id="again"></button><br />
+      <button id="again"></button>
+      <button id="spectate" class="secondary"></button><br />
       <button id="depositCta" class="secondary" hidden></button>
+    </div>
+    <div id="spectateBar" hidden>
+      <span id="spectateText"></span>
+      <button id="spectateAgain"></button>
     </div>
     <div id="notice" hidden></div>
     <div id="practiceBanner" hidden></div>

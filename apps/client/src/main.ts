@@ -85,6 +85,13 @@ const interp = new Interpolator();
 const names = new Map<number, string>();
 
 let selfId = 0;
+/** While dead and spectating: the snake the camera follows (0 = none). */
+let spectateId = 0;
+const spectateBar = $('spectateBar');
+const endSpectate = (): void => {
+  spectateId = 0;
+  spectateBar.hidden = true;
+};
 let seq = 0;
 let lastClientTick = performance.now();
 let lastSnap: Snapshot | null = null;
@@ -135,6 +142,7 @@ function handleControl(m: ServerControl): void {
       else sessionStorage.removeItem('token');
       break;
     case 'spawned':
+      endSpectate();
       selfId = m.snakeId;
       predictor.reset();
       menu.hidden = true;
@@ -146,6 +154,11 @@ function handleControl(m: ServerControl): void {
       renderTiers();
       $('practiceBanner').hidden = !m.practice;
       practiceBtn.textContent = m.practice ? t('leavePractice') : t('practiceButton');
+      break;
+    case 'spectating':
+      spectateId = m.snakeId;
+      $('spectateText').textContent =
+        m.snakeId !== 0 ? t('spectating', { name: m.name ?? '' }) : t('spectatingNobody');
       break;
     case 'died': {
       sfx.death();
@@ -283,6 +296,12 @@ function frame(now: number): void {
     });
     camX = pts[0] ?? camX;
     camY = pts[1] ?? camY;
+  } else if (spectateId !== 0) {
+    const watched = remote.find((s) => s.id === spectateId);
+    if (watched) {
+      camX = watched.points[0] ?? camX;
+      camY = watched.points[1] ?? camY;
+    }
   }
   const snap = interp.latest;
   const ownView = lastSnap?.snakes.find((x) => x.id === selfId);
@@ -319,6 +338,15 @@ function play(): void {
   net.control({ t: 'respawn' });
 }
 playBtn.addEventListener('click', play);
+$<HTMLButtonElement>('spectate').textContent = t('spectate');
+$<HTMLButtonElement>('spectate').addEventListener('click', () => {
+  death.hidden = true;
+  $('spectateText').textContent = '';
+  spectateBar.hidden = false;
+  net.control({ t: 'spectate' });
+});
+$<HTMLButtonElement>('spectateAgain').textContent = t('playAgain');
+$<HTMLButtonElement>('spectateAgain').addEventListener('click', play);
 
 // Practice arena (bots only, nothing paid), shown only when the server enables it.
 const practiceBtn = $<HTMLButtonElement>('practice');
