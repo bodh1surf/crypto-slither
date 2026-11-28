@@ -35,6 +35,7 @@ import { Predictor } from './predict.js';
 import { Renderer } from './render.js';
 import { THEME } from './theme.js';
 import { Hud } from './hud.js';
+import { Dms } from './dms.js';
 import { maybeShowTutorial } from './tutorial.js';
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -95,6 +96,10 @@ document.body.classList.toggle('touch', touchMode);
 $('controls').textContent = touchMode ? t('controlsTouchTip') : t('controlsDesktop');
 const minimap = new Minimap(touchMode);
 unlockAudioOnFirstGesture();
+// A soft tick on button presses (respects the volume setting).
+document.addEventListener('click', (e) => {
+  if (e.target instanceof Element && e.target.closest('button')) sfx.click();
+});
 let inPractice = false;
 const predictor = new Predictor();
 const interp = new Interpolator();
@@ -178,6 +183,9 @@ function handleControl(m: ServerControl): void {
       break;
     case 'top':
       hud.setTop(m);
+      break;
+    case 'dm':
+      dms?.incoming(m.from);
       break;
     case 'kill':
       hud.kill(m);
@@ -335,6 +343,7 @@ window.setInterval(() => {
 let lastFrame = 0;
 /** Set once the account UI exists (it is created after the money check). */
 let currentAccount: AccountUi | null = null;
+let dms: Dms | null = null;
 let lastOwnValue: bigint | null = null;
 /** The name this player appears under (account name when signed in). */
 function myName(): string {
@@ -539,13 +548,26 @@ void fetch('/api/terms', { credentials: 'same-origin' })
   .then(async (moneyEnabled) => {
     const account = new AccountUi(moneyEnabled);
     currentAccount = account;
+    dms = new Dms(
+      () => account.me !== null,
+      async () => {
+        const r = await fetch('/api/friends', { credentials: 'same-origin' });
+        if (!r.ok) return [];
+        const d = (await r.json()) as { friends: { name: string }[] };
+        return d.friends.map((f) => f.name);
+      },
+    );
     $('depositCta').addEventListener('click', () => account.openDeposit());
     // Reconnect the game socket so the server sees the new identity (the socket auto-reconnects on close).
-    account.onIdentityChange = () => net.close();
+    account.onIdentityChange = () => {
+      net.close();
+      void account.refresh().then(() => dms?.refresh());
+    };
     cashoutUi.onBalanceChange = () => void account.refresh();
     await account.refresh();
+    dms.refresh();
     await account.maybeCompleteGoogle();
-    window.setInterval(() => void account.refresh(), 15_000);
+    window.setInterval(() => void account.refresh().then(() => dms?.refresh()), 15_000);
   });
 
 connect();

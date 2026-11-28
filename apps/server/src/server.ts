@@ -5,7 +5,7 @@
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import websocket from '@fastify/websocket';
 import rateLimit from '@fastify/rate-limit';
-import { PROTOCOL_VERSION, TICK_HZ } from '@arena/shared';
+import { PROTOCOL_VERSION, TICK_HZ, type ServerControl } from '@arena/shared';
 import type { WebSocket } from 'ws';
 import type { Config } from './config.js';
 import { flagsFrom, publicFlags } from './flags.js';
@@ -81,6 +81,9 @@ export async function buildApp(deps: AppDeps): Promise<App> {
   }));
   fastify.get('/api/flags', async () => publicFlags(flags));
   // Lets account routes (friends) show who is online without reaching into the game.
+  fastify.decorate('notify', (accountId: bigint, m: ServerControl) =>
+    sessions.notify(`acct:${accountId.toString()}`, m),
+  );
   fastify.decorate('isOnline', (accountId: bigint) =>
     sessions.isConnected(`acct:${accountId.toString()}`),
   );

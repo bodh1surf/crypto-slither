@@ -80,6 +80,7 @@ export type FriendResult =
   | 'already_requested'
   | 'not_found'
   | 'self'
+  | 'blocked'
   | 'too_many';
 
 /** Ask `name` to be friends. If they already asked us, this accepts instead. */
@@ -87,6 +88,13 @@ export async function requestFriend(db: Db, me: bigint, name: string): Promise<F
   const them = await findByName(db, name);
   if (!them) return 'not_found';
   if (them.id === me) return 'self';
+  // A block (either way) refuses requests, so it can't be undone by asking again.
+  const blocked = await db.query(
+    `SELECT 1 FROM player_blocks
+      WHERE (blocker_id = $1 AND blocked_id = $2) OR (blocker_id = $2 AND blocked_id = $1)`,
+    [me.toString(), them.id.toString()],
+  );
+  if (blocked.rowCount) return 'blocked';
   return tx(db, async (t) => {
     const existing = await t.query<{ requester_id: bigint; status: string }>(
       `SELECT requester_id, status FROM friendships

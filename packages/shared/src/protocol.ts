@@ -544,6 +544,8 @@ export type ServerControl =
     }
   /** Kill feed: sent to everyone in the arena. valueCents = what the victim carried. */
   | { t: 'kill'; killer: string; victim: string; valueCents: string }
+  /** A friend sent you a direct message (open the DMs panel to read it). */
+  | { t: 'dm'; from: string }
   /** Who a dead player is now watching; snakeId 0 = nobody to watch. */
   | { t: 'spectating'; snakeId: number; name: string | null }
   | {

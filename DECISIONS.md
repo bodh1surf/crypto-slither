@@ -473,3 +473,27 @@ The owner chose unique display names, so a name now identifies exactly one playe
   - Clash Display, the variable font (ITF Free Font License from Fontshare, free for commercial use), for the wordmark, headings and big numbers.
   - Licences are in `apps/client/public/fonts/`.
   - Small chips and labels stay in Inter, because the display face sets spaces very tight.
+
+## Brand art, sound and direct messages (2026-11-28)
+
+- **Mascot and art:**
+  - A glossy violet snake coiled around a gold coin embossed with an "S", modelled and rendered procedurally in Blender 5.2 (Cycles, Standard view transform so brand colours are exact).
+  - The script is `tools/blender/mascot.py`. Sources and the `.blend` are in `docs/brand/`.
+  - Outputs:
+    - the lobby logo mark (`/brand/mark-256.png`)
+    - the app icons (the mascot on the light background, with margin for maskable crops)
+    - a 1200×630 share card (`/og.jpg`) with Open Graph and Twitter tags
+  - The `og:image` URL should become absolute once the domain is known.
+- **Sound:** a designed, synthesized set (no audio files).
+  - One master bus with a compressor and a generated reverb, so sounds sit in a space instead of beeping.
+  - Bell-like FM pickup chimes that climb a pentatonic scale on quick streaks, a cash-out arpeggio with shimmer and a low thump, a punchy kill thud, a swept death, a wooden countdown tick, and a soft button tick.
+  - The reverb and noise use a fixed xorshift seed (no `Math.random`).
+- **Direct messages** (the owner chose to add them, in migration 009):
+  - **Who can message:** only accepted friends; 500 characters of plain text; 20 a minute per sender.
+  - **Live notice:** the recipient gets a `{t:'dm', from}` notice on their game socket.
+  - **Block:** stops messages both ways, ends the friendship, and refuses new friend requests either way.
+  - **Reports:** stored for human review (a message can only be reported by its recipient). Nothing happens automatically.
+  - **Warning:** the chat always shows "Never send SOL or share your password".
+- **Database pool:**
+  - An idle connection dropped by the database used to crash the whole game server, because the pool's error event was unhandled. It's now logged, and the pool reconnects.
+  - This was found when a stray process cleanup reset the dev database's connections, and it's now tested.

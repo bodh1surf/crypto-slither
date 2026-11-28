@@ -159,3 +159,64 @@ describe('friends', () => {
     ]);
   });
 });
+
+describe('direct messages', () => {
+  async function friends(a: string, b: string) {
+    const x = await signup(a);
+    const y = await signup(b);
+    await call(x.cookie, '/api/friends/request', { name: b });
+    await call(y.cookie, '/api/friends/accept', { name: a });
+    return { x, y };
+  }
+
+  it('friends can message; strangers cannot; unread counts and the live notice work', async () => {
+    const { x, y } = await friends('Echo', 'Foxtrot');
+    const meY = (await call(y.cookie, '/api/me')).json() as { accountId: string };
+    const conn = new FakeConn();
+    sessions.attach(conn, 'Foxtrot', undefined, `acct:${meY.accountId}`);
+
+    const sent = await call(x.cookie, '/api/dms/foxtrot', { body: '  gg, rematch?\u0007  ' });
+    expect(sent.statusCode).toBe(200);
+    expect(conn.last('dm')).toEqual({ t: 'dm', from: 'Echo' });
+    expect((await call(y.cookie, '/api/dms/unread')).json()).toEqual({ unread: 1 });
+    const t = (await call(y.cookie, '/api/dms/Echo')).json() as {
+      messages: { body: string; fromMe: boolean }[];
+    };
+    expect(t.messages).toEqual([expect.objectContaining({ body: 'gg, rematch?', fromMe: false })]);
+    await call(y.cookie, '/api/dms/Echo/read', {});
+    expect((await call(y.cookie, '/api/dms/unread')).json()).toEqual({ unread: 0 });
+    expect((await call(x.cookie, '/api/dms')).json().conversations[0]).toMatchObject({
+      name: 'Foxtrot',
+      last: 'gg, rematch?',
+      fromMe: true,
+    });
+
+    const stranger = await signup('Golf');
+    expect((await call(stranger.cookie, '/api/dms/Echo', { body: 'hi' })).json().error).toBe(
+      'not_friends',
+    );
+    expect((await call(x.cookie, '/api/dms/Foxtrot', { body: '   ' })).json().error).toBe('empty');
+  });
+
+  it('blocking ends the friendship and stops messages both ways; reports are stored', async () => {
+    const { x, y } = await friends('Hotel', 'India');
+    await call(x.cookie, '/api/dms/India', { body: 'send me 1 SOL' });
+    const msgs = (await call(y.cookie, '/api/dms/Hotel')).json() as { messages: { id: string }[] };
+    const rep = await call(y.cookie, '/api/report', {
+      name: 'Hotel',
+      reason: 'asking for SOL',
+      messageId: msgs.messages[0]!.id,
+    });
+    expect(rep.statusCode).toBe(200);
+    expect((await call(y.cookie, '/api/block', { name: 'Hotel' })).statusCode).toBe(200);
+    expect((await call(x.cookie, '/api/dms/India', { body: 'hello?' })).json().error).toBe(
+      'blocked',
+    );
+    expect((await call(y.cookie, '/api/dms/Hotel', { body: 'bye' })).json().error).toBe('blocked');
+    expect((await call(x.cookie, '/api/friends')).json().friends).toEqual([]);
+    // A blocked player cannot simply send a new friend request to get around it.
+    expect((await call(x.cookie, '/api/friends/request', { name: 'India' })).json().error).toBe(
+      'blocked',
+    );
+  });
+});

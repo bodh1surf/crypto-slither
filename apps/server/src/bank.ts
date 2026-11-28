@@ -290,6 +290,7 @@ export async function startBank(
           auth: limiter('auth', config.RL_AUTH_PER_MIN),
           depositAddr: limiter('depaddr', config.RL_DEPOSIT_ADDR_PER_MIN),
           withdraw: limiter('withdraw', config.RL_WITHDRAW_PER_MIN),
+          dm: limiter('dm', 20), // direct messages per minute per sender
         },
         withdrawals,
         leaderboard,

@@ -118,6 +118,11 @@ export class SessionManager {
     this.byKey.delete(player.accountKey);
   }
 
+  /** Send a control message to an account's live game connection, if it has one. */
+  notify(accountKey: string, m: ServerControl): void {
+    this.byKey.get(accountKey)?.conn?.sendJson(m);
+  }
+
   /** True while this account has a live game connection (friends' online dot). */
   isConnected(accountKey: string): boolean {
     return this.byKey.get(accountKey)?.conn != null;

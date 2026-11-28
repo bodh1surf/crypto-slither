@@ -5,7 +5,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import cookie from '@fastify/cookie';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { formatSol, lamports } from '@arena/shared';
+import { formatSol, lamports, type ServerControl } from '@arena/shared';
 import {
   AuthError,
   acceptedTermsVersion,
@@ -35,6 +35,16 @@ import {
   removeFriend,
   requestFriend,
 } from './auth/friends.js';
+import {
+  block,
+  conversations,
+  markRead,
+  report,
+  sendMessage,
+  thread,
+  unblock,
+  unreadCount,
+} from './auth/messages.js';
 import { buySkin, equipSkin, equippedSkin, ownedSkins } from './auth/cosmetics.js';
 import {
   authorizeUrl,
@@ -61,7 +71,12 @@ export interface ApiDeps {
   log: Logger;
   /** Present only when Google sign-in is fully configured. */
   google?: { cfg: GoogleConfig; exchange: GoogleExchanger };
-  limiters: { auth: RateLimiter; depositAddr: RateLimiter; withdraw: RateLimiter };
+  limiters: {
+    auth: RateLimiter;
+    depositAddr: RateLimiter;
+    withdraw: RateLimiter;
+    dm?: RateLimiter;
+  };
 }
 
 declare module 'fastify' {
@@ -71,6 +86,8 @@ declare module 'fastify' {
   interface FastifyInstance {
     /** Set by buildApp: whether an account has a live game connection. */
     isOnline?: (accountId: bigint) => boolean;
+    /** Set by buildApp: push a control message to an account's live game connection. */
+    notify?: (accountId: bigint, m: ServerControl) => void;
   }
 }
 
@@ -341,6 +358,91 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
     if (!acc) return reply;
     const name = str(((req.body ?? {}) as Record<string, unknown>)['name'], 40);
     await removeFriend(db, acc.accountId, name);
+    return { ok: true };
+  });
+
+  // ------------------------------------------------------- direct messages
+  const nameParam = (req: FastifyRequest): string =>
+    str((req.params as Record<string, unknown>)['name'], 40);
+
+  app.get('/api/dms', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    return { conversations: await conversations(db, acc.accountId) };
+  });
+
+  app.get('/api/dms/unread', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    return { unread: await unreadCount(db, acc.accountId) };
+  });
+
+  app.get('/api/dms/:name', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    const beforeRaw = str((req.query as Record<string, unknown>)['before'], 20);
+    const before = /^[0-9]{1,18}$/.test(beforeRaw) ? BigInt(beforeRaw) : undefined;
+    const t = await thread(db, acc.accountId, nameParam(req), before);
+    if (!t) return reply.code(404).send({ error: 'not_found' });
+    return t;
+  });
+
+  app.post('/api/dms/:name', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    if (d.limiters.dm && !(await d.limiters.dm.take(`dm:${acc.accountId.toString()}`))) {
+      return reply.code(429).send({ error: 'rate_limited' });
+    }
+    const body = str(((req.body ?? {}) as Record<string, unknown>)['body'], 2000);
+    const r = await sendMessage(db, acc.accountId, nameParam(req), body);
+    if (!r.ok) return reply.code(400).send({ error: r.error });
+    app.notify?.(r.recipientId, { t: 'dm', from: acc.displayName });
+    return { id: r.id };
+  });
+
+  app.post('/api/dms/:name/read', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    await markRead(db, acc.accountId, nameParam(req));
+    return { ok: true };
+  });
+
+  app.post('/api/block', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    const name = str(((req.body ?? {}) as Record<string, unknown>)['name'], 40);
+    if (!(await block(db, acc.accountId, name)))
+      return reply.code(400).send({ error: 'not_found' });
+    return { ok: true };
+  });
+
+  app.post('/api/unblock', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    await unblock(
+      db,
+      acc.accountId,
+      str(((req.body ?? {}) as Record<string, unknown>)['name'], 40),
+    );
+    return { ok: true };
+  });
+
+  app.post('/api/report', async (req, reply) => {
+    const acc = requireAccount(req, reply);
+    if (!acc) return reply;
+    if (!(await d.limiters.auth.take(`rep:${acc.accountId.toString()}`))) {
+      return reply.code(429).send({ error: 'rate_limited' });
+    }
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const mid = str(b['messageId'], 20);
+    const ok = await report(
+      db,
+      acc.accountId,
+      str(b['name'], 40),
+      str(b['reason'], 300),
+      /^[0-9]{1,18}$/.test(mid) ? BigInt(mid) : undefined,
+    );
+    if (!ok) return reply.code(400).send({ error: 'invalid' });
     return { ok: true };
   });
 
