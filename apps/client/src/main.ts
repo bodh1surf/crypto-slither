@@ -29,6 +29,7 @@ import { Predictor } from './predict.js';
 import { Renderer } from './render.js';
 import { THEME } from './theme.js';
 import { Hud } from './hud.js';
+import { maybeShowTutorial } from './tutorial.js';
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -162,6 +163,7 @@ function handleControl(m: ServerControl): void {
       break;
     case 'arena':
       inPractice = m.practice;
+      if (m.practice) maybeShowTutorial();
       if (!m.practice) currentTier = m.tier;
       renderTiers();
       $('practiceBanner').hidden = !m.practice;
@@ -198,6 +200,24 @@ function handleControl(m: ServerControl): void {
                 : t('diedBodyUnknown');
       $('deathMsg').textContent = msg;
       $('deathValue').textContent = t('carried', { value: formatUsd(cents(BigInt(m.valueCents))) });
+      {
+        const stat = (k: string, v: string, gold = false): HTMLElement => {
+          const d = document.createElement('div');
+          const a = document.createElement('b');
+          a.textContent = v;
+          if (gold) a.className = 'gold';
+          const l = document.createElement('span');
+          l.textContent = k;
+          d.append(a, l);
+          return d;
+        };
+        const mins = Math.floor(m.secondsAlive / 60);
+        $('deathStats').replaceChildren(
+          stat(t('statAlive'), `${mins}:${String(m.secondsAlive % 60).padStart(2, '0')}`),
+          stat(t('statKills'), String(m.kills)),
+          stat(t('statPeak'), formatUsd(cents(BigInt(m.peakCents))), true),
+        );
+      }
       // Practice: the value is shown greyed (it was never real) with a call to play for real.
       $('deathValue').classList.toggle('practice-value', inPractice);
       $('depositCta').hidden = !inPractice;
@@ -210,7 +230,17 @@ function handleControl(m: ServerControl): void {
       // A full cashout or a refund ends our snake without a death.
       if (m.t === 'cashedOut' && m.remainingCents !== '0') break;
       selfId = 0;
+      aliveSince = null;
       predictor.reset();
+      $('deathStats').replaceChildren();
+      if (m.t === 'cashedOut') {
+        // Success: a gold burst where the snake was, and the amount counting up.
+        renderer.burst(camX, camY, [THEME.gold, THEME.gold, THEME.violet], 64);
+        const big = document.createElement('div');
+        big.className = 'cashout-amount';
+        $('deathStats').append(big);
+        countUp(big, BigInt(m.netCents));
+      }
       if (m.t === 'cashedOut' && inPractice) {
         $('deathMsg').textContent = t('cashedOutTitle');
         $('deathValue').textContent = t('cashedOutPractice', {
@@ -364,6 +394,22 @@ function frame(now: number): void {
 }
 requestAnimationFrame(frame);
 
+/** Count an amount up from $0.00 over 0.9 s (display only; integer cents). */
+function countUp(node: HTMLElement, target: bigint): void {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    node.textContent = formatUsd(cents(target));
+    return;
+  }
+  const start = performance.now();
+  const step = (now: number): void => {
+    const k = Math.min(1, (now - start) / 900);
+    const eased = 1 - (1 - k) ** 3;
+    node.textContent = formatUsd(cents((target * BigInt(Math.round(eased * 1000))) / 1000n));
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
 function play(): void {
   localStorage.setItem('name', nameInput.value);
   net.control({ t: 'respawn' });
@@ -394,6 +440,13 @@ $<HTMLButtonElement>('spectate').addEventListener('click', () => {
   net.control({ t: 'spectate' });
 });
 $<HTMLButtonElement>('spectateAgain').textContent = t('playAgain');
+$<HTMLButtonElement>('toLobby').textContent = t('toLobby');
+$<HTMLButtonElement>('toLobby').addEventListener('click', () => {
+  death.hidden = true;
+  endSpectate();
+  if (inPractice) net.control({ t: 'leavePractice' });
+  menu.hidden = false;
+});
 $<HTMLButtonElement>('spectateAgain').addEventListener('click', play);
 
 // Practice arena (bots only, nothing paid), shown only when the server enables it.

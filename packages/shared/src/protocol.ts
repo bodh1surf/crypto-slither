@@ -507,7 +507,16 @@ export type ServerControl =
       resumed: boolean;
     }
   | { t: 'spawned'; snakeId: number }
-  | { t: 'died'; reason: DeathReason; killer: string | null; valueCents: string }
+  | {
+      t: 'died';
+      reason: DeathReason;
+      killer: string | null;
+      valueCents: string;
+      /** Life summary for the death screen. */
+      secondsAlive: number;
+      kills: number;
+      peakCents: string;
+    }
   | { t: 'kicked'; reason: 'new_session' | 'protocol' | 'shutdown' | 'rate_limited' }
   | { t: 'pong'; c: number; s: number }
   | { t: 'error'; code: string; message: string }

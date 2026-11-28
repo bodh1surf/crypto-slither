@@ -412,3 +412,17 @@ The owner chose purple and asked for a complete UI upgrade. They also asked to c
   - **Kill feed:** `{t:'kill', killer, victim, valueCents}` goes to everyone in the arena when a snake is killed by another (wall deaths aren't announced).
   - **On screen:** your value, rank and time alive under the minimap; the top ten on the right, with your row highlighted; the kill feed at the top centre, 4 entries that fade after 5 s.
   - **Short screens:** the stats move to the bottom centre and the top ten is hidden.
+- **Phase 5, screens and dialogs:**
+  - **Death screen:**
+    - It shows time alive, kills and peak value; the `died` message gained `secondsAlive`, `kills` and `peakCents`, and the server tracks each snake's peak.
+    - Its buttons are Play again / Spectate / Lobby.
+  - **Cash-out success:** the net amount counts up in large gold, with a gold burst.
+  - **Skins dialog:** a grid of cards, each with a live preview drawn by the game renderer. Buying needs a second "Confirm $X" click, because it spends balance and can't be undone.
+  - **Withdraw:**
+    - Max, a 0–100% slider over the balance, and Paste for the address.
+    - The amount is parsed as text to integer cents (no float), and the server still validates everything.
+    - A confirmation step states the amount and the shortened address before anything is sent. One `clientKey` per form is kept.
+  - **Leaderboard dialog:** restyled as rows, with amounts in gold.
+  - **Practice tutorial:** three steps (steer, boost, cash out), shown once per browser. The last step states the fee: 10%, capped at $2, or $5 in the $100 game.
+  - **Fee copy:** the client text now names the $10 game, not the old $5 one.
+    - Assumption: the Terms (v1) still say "$1 and $5 arenas". Changing them means publishing Terms v2, which every player re-accepts, so that waits for the legal review rather than being edited in place.

@@ -350,3 +350,22 @@ describe('in-game display', () => {
     });
   });
 });
+
+describe('death screen', () => {
+  it('reports how long the snake lived, its kills and the most it carried', () => {
+    const { arena, ps } = setup(2);
+    const [a, b] = ps as [(typeof ps)[0], (typeof ps)[0]];
+    place(arena, b.snake, 200, 0, 0);
+    place(arena, a.snake, -300, -400, Math.PI); // well away from b, heading away
+    a.snake.kills = 2;
+    a.snake.peak = 750n as typeof a.snake.peak; // it once carried more than it does now
+    for (let i = 0; i < 40; i++) arena.tick(); // 2 s alive, then put it onto b's body
+    place(arena, b.snake, 200, 0, 0);
+    place(arena, a.snake, 100, 30, -Math.PI / 2);
+    arena.tick();
+    arena.tick();
+    const died = a.conn.last('died');
+    expect(died).toMatchObject({ reason: 'body', kills: 2, peakCents: '750' });
+    expect(died?.secondsAlive).toBeGreaterThanOrEqual(2);
+  });
+});

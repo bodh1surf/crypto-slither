@@ -83,6 +83,8 @@ export interface Snake {
   boosting: boolean;
   boostTicks: number;
   kills: number;
+  /** Most this snake has carried during its life (death screen). */
+  peak: UsdCents;
   /** Ledger account of a paid snake; null for play-value snakes. */
   accountId: bigint | null;
   /** Active cashout countdown. */
@@ -768,6 +770,7 @@ export class Arena implements GameHost {
       boosting: false,
       boostTicks: 0,
       kills: 0,
+      peak: stake,
       accountId,
       cashout: null,
       cashoutCooldownUntil: 0,
@@ -1008,6 +1011,9 @@ export class Arena implements GameHost {
       reason,
       killer: killer ? killer.player.name : null,
       valueCents: carried.toString(),
+      secondsAlive: Math.floor((this.tickNo - sn.spawnTick) / TICK_HZ),
+      kills: sn.kills,
+      peakCents: (sn.peak > carried ? sn.peak : carried).toString(),
     });
     if (killer) {
       const msg = {
@@ -1118,6 +1124,7 @@ export class Arena implements GameHost {
         this.orbWire.remove(o);
         this.orbs.delete(o.id);
         sn.value = cents(sn.value + o.value);
+        if (sn.value > sn.peak) sn.peak = sn.value;
       });
     }
   }

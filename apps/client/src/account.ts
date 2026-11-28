@@ -600,6 +600,63 @@ export class AccountUi {
       spellcheck: false,
     });
     const msg = el('p', { className: 'muted' });
+    // Amount helpers: a slider over the balance and MAX (display only; the server checks).
+    const balance = BigInt(this.me?.balanceCents ?? '0');
+    const show = (c: bigint): string =>
+      `${(c / 100n).toString()}.${(c % 100n).toString().padStart(2, '0')}`;
+    const slider = el('input', {
+      type: 'range',
+      min: '0',
+      max: '100',
+      step: '1',
+      value: '0',
+      ariaLabel: t('withdrawAmount'),
+    });
+    const pct = el('span', { className: 'muted', textContent: '0%' });
+    slider.oninput = () => {
+      amount.value = show((balance * BigInt(slider.value)) / 100n);
+      pct.textContent = `${slider.value}%`;
+      resetConfirm();
+    };
+    const maxBtn = el('button', {
+      type: 'button',
+      className: 'secondary small',
+      textContent: t('max'),
+      onclick: () => {
+        amount.value = show(balance);
+        slider.value = '100';
+        pct.textContent = '100%';
+        resetConfirm();
+      },
+    });
+    const pasteBtn = el('button', {
+      type: 'button',
+      className: 'secondary small',
+      textContent: t('paste'),
+      onclick: async () => {
+        try {
+          address.value = (await navigator.clipboard.readText()).trim();
+          resetConfirm();
+        } catch {
+          msg.textContent = t('pasteFailed');
+        }
+      },
+    });
+    let confirming = false;
+    const resetConfirm = (): void => {
+      if (!confirming) return;
+      confirming = false;
+      submit.textContent = t('withdrawButton');
+    };
+    amount.oninput = resetConfirm;
+    address.oninput = resetConfirm;
+    /** "12.34" -> 1234n; null when not a positive amount with at most 2 decimals. */
+    const toCents = (v: string): bigint | null => {
+      const m = /^(\d{1,10})(?:\.(\d{1,2}))?$/.exec(v.trim());
+      if (!m) return null;
+      const c = BigInt(m[1] as string) * 100n + BigInt((m[2] ?? '').padEnd(2, '0') || '0');
+      return c > 0n ? c : null;
+    };
     // One key per form: a double click or a retry after a network error cannot pay twice.
     let clientKey = crypto.randomUUID();
     const submit = el('button', {
@@ -611,23 +668,37 @@ export class AccountUi {
       'form',
       { className: 'stack withdraw' },
       el('h3', { textContent: t('withdrawTitle') }),
-      amount,
-      address,
+      el('div', { className: 'amount-row' }, amount, maxBtn),
+      el('div', { className: 'slider-row' }, slider, pct),
+      el('div', { className: 'amount-row' }, address, pasteBtn),
       submit,
       el('p', { className: 'fee-line', textContent: t('withdrawNote') }),
       msg,
     );
     form.onsubmit = async (e) => {
       e.preventDefault();
-      const c = Math.round(Number(amount.value) * 100);
-      if (!Number.isInteger(c) || c <= 0) {
+      const c = toCents(amount.value);
+      if (c === null) {
         msg.textContent = t('wd_invalid_amount');
         return;
       }
+      const to = address.value.trim();
+      if (!confirming) {
+        // Sending is final: show exactly what will happen, then ask for a second click.
+        confirming = true;
+        submit.textContent = t('withdrawConfirm');
+        msg.textContent = t('withdrawConfirmMsg', {
+          amount: formatUsd(cents(c)),
+          to: to.length > 12 ? `${to.slice(0, 4)}…${to.slice(-4)}` : to,
+        });
+        return;
+      }
+      confirming = false;
+      submit.textContent = t('withdrawButton');
       submit.disabled = true;
       const r = await api<{ error?: string }>('/api/wallet/withdraw', {
         method: 'POST',
-        body: { amountCents: String(c), toAddress: address.value.trim(), clientKey },
+        body: { amountCents: c.toString(), toAddress: to, clientKey },
       });
       submit.disabled = false;
       if (!r.ok) {
@@ -1072,7 +1143,8 @@ export class AccountUi {
     }>('/api/cosmetics');
     if (!r.ok) return;
     const msg = el('p', { className: 'error' });
-    const list = el('div', { className: 'stack' });
+    const list = el('div', { className: 'skin-grid' });
+    const previews: { canvas: HTMLCanvasElement; wire: number }[] = [];
     for (const s of r.data.skins) {
       const price = BigInt(s.priceCents);
       const equipped = s.id === r.data.equipped;
@@ -1081,11 +1153,18 @@ export class AccountUi {
         : s.owned
           ? t('skinEquip')
           : t('skinBuy', { price: formatUsd(cents(price)) });
+      // Buying spends balance and cannot be undone: the first click asks to confirm.
+      let confirming = false;
       const btn = el('button', {
-        className: s.owned ? 'secondary' : 'primary',
+        className: s.owned ? 'secondary small' : 'primary small',
         textContent: label,
         disabled: equipped,
         onclick: async () => {
+          if (!s.owned && !confirming) {
+            confirming = true;
+            btn.textContent = t('skinConfirm', { price: formatUsd(cents(price)) });
+            return;
+          }
           const path = s.owned ? '/api/cosmetics/equip' : '/api/cosmetics/buy';
           const res = await api<{ error?: string }>(path, {
             method: 'POST',
@@ -1103,11 +1182,22 @@ export class AccountUi {
         },
       });
       const priceText = price === 0n ? t('skinFree') : formatUsd(cents(price));
+      const canvas = el('canvas', { className: 'skin-card-preview' });
+      previews.push({ canvas, wire: skinById(s.id)?.wireId ?? 0 });
       list.append(
         el(
           'div',
-          { className: 'row' },
-          el('span', { textContent: `${s.name} · ${priceText}` }),
+          { className: equipped ? 'skin-card on' : 'skin-card' },
+          canvas,
+          el(
+            'div',
+            { className: 'skin-card-meta' },
+            el('b', { textContent: s.name }),
+            el('span', {
+              className: price === 0n || s.owned ? 'muted' : 'gold',
+              textContent: s.owned && price > 0n ? t('skinOwned') : priceText,
+            }),
+          ),
           btn,
         ),
       );
@@ -1118,6 +1208,16 @@ export class AccountUi {
       list,
       msg,
     );
+    // Live previews drawn by the game renderer; they stop when the dialog closes.
+    requestAnimationFrame(() => {
+      const items = previews.map((p) => ({ ...p, renderer: new Renderer(p.canvas) }));
+      const loop = (now: number): void => {
+        if (!items[0]?.canvas.isConnected) return;
+        for (const it of items) it.renderer.drawPreview(it.wire, now);
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    });
   }
 
   // ------------------------------------------------------ how-to / FAQ
