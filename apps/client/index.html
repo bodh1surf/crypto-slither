@@ -247,6 +247,7 @@
         justify-content: center;
         align-items: start;
       }
+      .col-left,
       .col-right {
         display: flex;
         flex-direction: column;
@@ -522,6 +523,268 @@
         .play-card {
           order: -1;
         }
+      }
+      /* ------------------------------------------------------ lobby polish */
+      .lobby-art {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        opacity: 0.55;
+        z-index: 0;
+      }
+      .lobby > header,
+      .lobby > .lobby-grid,
+      .lobby > #lobbyExtras {
+        position: relative;
+        z-index: 1;
+      }
+      .lobby {
+        background:
+          radial-gradient(1100px 520px at 50% -8%, rgba(47, 214, 163, 0.14), transparent 62%),
+          radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.05) 1px, transparent 1.5px) 0 0 /
+            26px 26px,
+          radial-gradient(ellipse at center, rgba(7, 11, 20, 0.55), rgba(5, 8, 15, 0.92));
+        backdrop-filter: blur(6px);
+      }
+      .icon {
+        width: 1.15em;
+        height: 1.15em;
+        flex: none;
+      }
+      .welcome {
+        position: fixed;
+        top: 16px;
+        left: 22px;
+        z-index: 5;
+        font-size: 22px;
+        font-weight: 800;
+        color: #f2f5fb;
+        letter-spacing: -0.01em;
+      }
+      .welcome .you {
+        color: #2fd6a3;
+      }
+      .welcome .guest {
+        color: #f5c542;
+      }
+      #menu[hidden] ~ .welcome {
+        display: none;
+      }
+      .account-bar {
+        top: 12px;
+        right: 16px;
+        gap: 8px;
+      }
+      .bar-icons {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .icon-btn {
+        display: grid;
+        place-items: center;
+        width: 40px;
+        height: 40px;
+        margin: 0;
+        padding: 0;
+        font-size: 17px;
+        color: #c9d2e3;
+        background: rgba(13, 19, 34, 0.9);
+        border: 1px solid #26314d;
+        border-radius: 10px;
+      }
+      .icon-btn:hover {
+        color: #f2f5fb;
+        border-color: #3a4a70;
+        filter: none;
+      }
+      .price-chip,
+      .bal-chip {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        height: 40px;
+        padding: 0 12px;
+        font-size: 13px;
+        color: #7d89a6;
+        background: rgba(13, 19, 34, 0.9);
+        border: 1px solid #26314d;
+        border-radius: 10px;
+        font-variant-numeric: tabular-nums;
+      }
+      .price-chip b {
+        color: #2fd6a3;
+      }
+      .bal-chip {
+        color: #f5c542;
+        font-weight: 700;
+      }
+      .price-chip .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #ffb547;
+      }
+      .price-chip .dot.live {
+        background: #2fd6a3;
+        box-shadow: 0 0 8px #2fd6a3;
+      }
+      .account-bar button.small {
+        margin: 0;
+        height: 40px;
+        padding: 0 14px;
+      }
+      .card {
+        position: relative;
+        padding: 0 18px 18px;
+        background: linear-gradient(180deg, rgba(20, 28, 48, 0.96), rgba(11, 16, 29, 0.96));
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.05),
+          0 16px 48px rgba(0, 0, 0, 0.5);
+      }
+      .play-card {
+        padding-top: 18px;
+      }
+      .card-title {
+        margin: 0 -18px 16px;
+        padding: 14px 18px;
+        border-bottom: 1px solid #1f2942;
+      }
+      .card-title .ct {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .card-title .ct .icon {
+        color: #2fd6a3;
+      }
+      .card-title .actions {
+        display: flex;
+        gap: 12px;
+      }
+      .card-title .actions button {
+        margin: 0;
+        color: #7d89a6;
+      }
+      .card-title .actions button:hover {
+        color: #c9d2e3;
+      }
+      .board-row {
+        border: 1px solid #1f2942;
+        transition: border-color 0.15s;
+      }
+      .board-row:hover {
+        border-color: #2f3d61;
+      }
+      .board-row:nth-child(2) .rank {
+        color: #f5c542;
+      }
+      .wordmark {
+        background: linear-gradient(180deg, #ffffff, #c9d2e3);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+        text-shadow: none;
+        filter: drop-shadow(0 6px 24px rgba(47, 214, 163, 0.18));
+      }
+      .wordmark span {
+        background: linear-gradient(180deg, #5ff0c4, #1fb488);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+      .brand p::before,
+      .brand p::after {
+        content: '';
+        display: inline-block;
+        width: 34px;
+        height: 1px;
+        margin: 0 12px;
+        vertical-align: middle;
+        background: #33405f;
+      }
+      button.cta {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        box-shadow:
+          0 8px 28px rgba(47, 214, 163, 0.28),
+          inset 0 1px 0 rgba(255, 255, 255, 0.35);
+      }
+      button.cta:hover {
+        filter: brightness(1.06);
+        transform: translateY(-1px);
+      }
+      .ping-chip {
+        align-self: center;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 12px;
+        font-size: 12px;
+        color: #7d89a6;
+        background: #101728;
+        border: 1px solid #1f2942;
+        border-radius: 999px;
+      }
+      .ping-chip b {
+        color: #2fd6a3;
+        font-weight: 600;
+      }
+      .ping-chip .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #ffb547;
+      }
+      .ping-chip.ok .dot {
+        background: #2fd6a3;
+      }
+      .skin-preview {
+        background:
+          radial-gradient(ellipse at center, rgba(47, 214, 163, 0.08), transparent 70%), #0a0f1c;
+        border: 1px solid #1f2942;
+      }
+      @media (max-width: 1100px) {
+        .welcome {
+          display: none;
+        }
+      }
+      .steps {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .steps li {
+        display: flex;
+        gap: 12px;
+        align-items: flex-start;
+        font-size: 13px;
+        color: #9aa6bf;
+        line-height: 1.4;
+      }
+      .steps li b {
+        display: block;
+        color: #f2f5fb;
+        font-size: 14px;
+      }
+      .steps .n {
+        flex: none;
+        width: 26px;
+        height: 26px;
+        display: grid;
+        place-items: center;
+        border-radius: 8px;
+        background: #1c2640;
+        color: #2fd6a3;
+        font-weight: 800;
+        font-size: 13px;
       }
       .modal-box {
         max-width: min(520px, 92vw);
@@ -821,12 +1084,16 @@
   <body>
     <canvas id="game"></canvas>
     <div id="menu" class="lobby">
+      <canvas id="lobbyArt" class="lobby-art"></canvas>
       <header class="brand">
         <h1 class="wordmark">Snake<span>Arena</span></h1>
         <p id="tagline"></p>
       </header>
       <div class="lobby-grid">
-        <section class="card" id="boardCard"></section>
+        <div class="col-left">
+          <section class="card" id="boardCard"></section>
+          <section class="card" id="howCard"></section>
+        </div>
         <section class="card play-card">
           <div class="identity">
             <div class="lvl-badge" id="lvlBadge">1</div>
@@ -837,6 +1104,7 @@
           <div id="tiers" class="tiers"></div>
           <button id="play" class="cta"></button>
           <button id="practice" class="outline" hidden></button>
+          <div id="pingChip" class="ping-chip"></div>
           <p id="controls" class="tip"></p>
         </section>
         <div class="col-right">

@@ -17,6 +17,7 @@ import { t } from './copy/index.js';
 import type { CopyKey } from './copy/en.js';
 import { savedControlMode } from './touch.js';
 import { Renderer } from './render.js';
+import { icon, type IconName } from './icons.js';
 import { previewVolume } from './audio.js';
 import { getSettings, updateSettings, type Quality } from './settings.js';
 
@@ -107,30 +108,63 @@ export class AccountUi {
     if (this.me?.needsTermsAcceptance) void this.showTerms(true);
   }
 
+  private readonly welcome = el('div', { className: 'welcome' });
+  private priceTimer: number | null = null;
+  private lastVolume = 70;
+
+  private iconButton(name: IconName, label: string, onclick: () => void): HTMLButtonElement {
+    const b = el('button', { className: 'icon-btn', title: label, ariaLabel: label, onclick });
+    b.append(icon(name));
+    return b;
+  }
+
   private renderBar(): void {
     this.bar.replaceChildren();
-    const how = el('button', {
-      className: 'link',
-      textContent: t('howToPlay'),
-      onclick: () => this.showHowTo(),
+    if (!this.welcome.isConnected) document.body.append(this.welcome);
+    const name = this.me?.displayName ?? t('welcomeGuest');
+    this.welcome.replaceChildren(
+      `${t('welcome')} `,
+      el('span', { className: this.me ? 'you' : 'guest', textContent: name }),
+    );
+
+    // SOL price, from the server's own feed (display only).
+    const price = el('div', { className: 'price-chip', title: t('solPrice') });
+    const loadPrice = async (): Promise<void> => {
+      const r = await api<{ priceMicroUsd: string | null }>('/api/reserves');
+      const micro = r.ok && r.data.priceMicroUsd ? BigInt(r.data.priceMicroUsd) : null;
+      price.replaceChildren(
+        el('span', { className: micro ? 'dot live' : 'dot' }),
+        el('span', { className: 'sym', textContent: 'SOL' }),
+        el('b', { textContent: micro ? formatUsd(cents(micro / 10_000n)) : '—' }),
+      );
+    };
+    if (this.moneyEnabled) {
+      void loadPrice();
+      if (this.priceTimer === null)
+        this.priceTimer = window.setInterval(() => void loadPrice(), 15_000);
+    }
+
+    const sound = this.iconButton(getSettings().volume > 0 ? 'volume' : 'mute', t('sound'), () => {
+      const v = getSettings().volume;
+      if (v > 0) this.lastVolume = v;
+      updateSettings({ volume: v > 0 ? 0 : this.lastVolume || 70 });
+      this.renderBar();
     });
-    const faq = el('button', {
-      className: 'link',
-      textContent: t('faq'),
-      onclick: () => this.showFaq(),
-    });
-    const settings = el('button', {
-      className: 'link',
-      textContent: `⚙ ${t('settings')}`,
-      title: t('settings'),
-      onclick: () => this.showSettings(),
-    });
-    this.bar.append(how, faq, settings);
+    const group = el(
+      'div',
+      { className: 'bar-icons' },
+      ...(this.moneyEnabled ? [price] : []),
+      sound,
+      this.iconButton('gear', t('settings'), () => this.showSettings()),
+      this.iconButton('help', t('howToPlay'), () => this.showHowTo()),
+      this.iconButton('book', t('faq'), () => this.showFaq()),
+    );
+    this.bar.append(group);
     if (!this.moneyEnabled) return;
     if (!this.me) {
       this.bar.append(
         el('button', {
-          className: 'link',
+          className: 'secondary small',
           textContent: t('signIn'),
           onclick: () => this.showAuth('login'),
         }),
@@ -143,29 +177,22 @@ export class AccountUi {
       return;
     }
     this.bar.append(
-      el('span', { className: 'who', textContent: this.me.displayName }),
       el('span', {
-        className: 'bal',
-        textContent: t('balance', { value: formatUsd(cents(BigInt(this.me.balanceCents))) }),
-      }),
-      el('button', {
-        className: 'link',
-        textContent: t('skins'),
-        onclick: () => void this.showSkins(),
+        className: 'bal-chip',
+        textContent: formatUsd(cents(BigInt(this.me.balanceCents))),
+        title: t('balance', { value: formatUsd(cents(BigInt(this.me.balanceCents))) }),
       }),
       el('button', {
         className: 'primary small',
         textContent: t('wallet'),
         onclick: () => void this.showWallet(),
       }),
-      el('button', {
-        className: 'link',
-        textContent: t('signOut'),
-        onclick: async () => {
+      this.iconButton('logout', t('signOut'), () => {
+        void (async () => {
           await api('/api/auth/logout', { method: 'POST', body: {} });
           await this.refresh();
           this.onIdentityChange();
-        },
+        })();
       }),
     );
   }
@@ -636,7 +663,7 @@ export class AccountUi {
       el(
         'h2',
         { className: 'card-title' },
-        `🏆 ${t('leaderboard')}`,
+        el('span', { className: 'ct' }, icon('trophy'), t('leaderboard')),
         el('span', {
           className: 'chip',
           textContent:
@@ -668,6 +695,31 @@ export class AccountUi {
         onclick: () => void this.showLeaderboard('all'),
       }),
     );
+
+    const howCard = $('howCard');
+    if (howCard && howCard.childElementCount === 0) {
+      const step = (n: string, title: CopyKey, body: CopyKey): HTMLElement =>
+        el(
+          'li',
+          {},
+          el('span', { className: 'n', textContent: n }),
+          el('span', {}, el('b', { textContent: t(title) }), t(body)),
+        );
+      howCard.replaceChildren(
+        el(
+          'h2',
+          { className: 'card-title' },
+          el('span', { className: 'ct' }, icon('help'), t('howItWorks')),
+        ),
+        el(
+          'ol',
+          { className: 'steps' },
+          step('1', 'step1Title', 'step1Body'),
+          step('2', 'step2Title', 'step2Body'),
+          step('3', 'step3Title', 'step3Body'),
+        ),
+      );
+    }
 
     // Wallet and appearance need the money side.
     walletCard.hidden = !this.moneyEnabled;
@@ -762,7 +814,12 @@ export class AccountUi {
         )
       : el('span');
     return [
-      el('h2', { className: 'card-title' }, `💰 ${t('wallet')}`, actions),
+      el(
+        'h2',
+        { className: 'card-title' },
+        el('span', { className: 'ct' }, icon('wallet'), t('wallet')),
+        actions,
+      ),
       el('div', { className: 'wallet-big', textContent: formatUsd(usd) }),
       el('div', {
         className: 'wallet-sol',
@@ -807,7 +864,11 @@ export class AccountUi {
       const canvas = el('canvas', { className: 'skin-preview' });
       this.previewCanvas = canvas;
       card.replaceChildren(
-        el('h2', { className: 'card-title' }, `🎨 ${t('appearance')}`),
+        el(
+          'h2',
+          { className: 'card-title' },
+          el('span', { className: 'ct' }, icon('palette'), t('appearance')),
+        ),
         canvas,
         el('button', {
           className: 'secondary wide',

@@ -14,6 +14,8 @@ import { AccountUi } from './account.js';
 import { sfx, unlockAudioOnFirstGesture } from './audio.js';
 import { Minimap } from './minimap.js';
 import { onSettings } from './settings.js';
+import { startLobbyArt } from './lobbyArt.js';
+import { icon } from './icons.js';
 import { TouchInput, useTouch } from './touch.js';
 import { CashoutUi } from './cashout.js';
 import { t } from './copy/index.js';
@@ -49,6 +51,7 @@ $('tagline').textContent = t('tagline');
 $('controls').textContent = t('controlsDesktop');
 nameInput.placeholder = t('namePlaceholder');
 playBtn.textContent = t('play');
+playBtn.prepend(icon('play'));
 againBtn.textContent = t('playAgain');
 nameInput.value = localStorage.getItem('name') ?? '';
 
@@ -338,6 +341,23 @@ function play(): void {
   net.control({ t: 'respawn' });
 }
 playBtn.addEventListener('click', play);
+startLobbyArt($<HTMLCanvasElement>('lobbyArt'));
+// Connection chip on the play card: live round-trip time to the game server.
+const pingChip = $('pingChip');
+window.setInterval(() => {
+  const ok = net.connected;
+  pingChip.classList.toggle('ok', ok);
+  pingChip.replaceChildren(
+    document.createElement('span'),
+    ok ? `${t('connected')} ` : t('connecting'),
+  );
+  (pingChip.firstChild as HTMLElement).className = 'dot';
+  if (ok) {
+    const b = document.createElement('b');
+    b.textContent = `${Math.round(net.rttMs)} ms`;
+    pingChip.append(b);
+  }
+}, 1000);
 $<HTMLButtonElement>('spectate').textContent = t('spectate');
 $<HTMLButtonElement>('spectate').addEventListener('click', () => {
   death.hidden = true;

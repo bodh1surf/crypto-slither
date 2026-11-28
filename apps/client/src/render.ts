@@ -140,6 +140,27 @@ export class Renderer {
     ctx.stroke();
   }
 
+  /** Draw snakes on a transparent canvas with no labels (lobby decoration). */
+  drawFree(snakes: SnakeView[], now: number): void {
+    const { ctx } = this;
+    if (this.w === 0 || this.canvas.clientWidth !== this.w) this.resize();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, this.w, this.h);
+    const scene: Scene = {
+      camX: 0,
+      camY: 0,
+      zoom: 1,
+      wallRadius: 0,
+      snakes: [],
+      selfId: 0,
+      pellets: [],
+      orbs: [],
+      names: new Map(),
+      now,
+    };
+    for (const sn of snakes) this.drawSnake(sn, scene, false);
+  }
+
   /** Lobby preview: one gently waving snake in the given skin, no labels, transparent background. */
   drawPreview(skinWire: number, now: number): void {
     const { ctx } = this;
@@ -207,10 +228,36 @@ export class Renderer {
     for (let i = 1; i < n; i++) ctx.lineTo(pts[i * 2] as number, pts[i * 2 + 1] as number);
     ctx.stroke();
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = `hsl(${hue} 75% 60%)`;
-    ctx.lineWidth = r * 1.2;
-    ctx.stroke();
-    if (skin.stripe > 0) {
+    if (this.quality === 'high' && n > 2) {
+      // Scales: shaded discs from tail to head, so each one overlaps the one behind it.
+      const d = Math.hypot(
+        (pts[2] as number) - (pts[0] as number),
+        (pts[3] as number) - (pts[1] as number),
+      );
+      const step = Math.max(1, Math.round((r * 0.75) / Math.max(1, d)));
+      for (let i = n - 1; i > 0; i -= step) {
+        const x = pts[i * 2] as number;
+        const y = pts[i * 2 + 1] as number;
+        const h = skin.stripe > 0 && Math.floor(i / skin.stripe) % 2 === 1 ? hueB : hue;
+        ctx.fillStyle = `hsl(${h} 68% 42%)`;
+        ctx.beginPath();
+        ctx.arc(x, y, r * 0.98, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `hsl(${h} 78% 58%)`;
+        ctx.beginPath();
+        ctx.arc(x - r * 0.12, y - r * 0.16, r * 0.7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `hsla(${h} 90% 80% / 0.35)`;
+        ctx.beginPath();
+        ctx.arc(x - r * 0.3, y - r * 0.38, r * 0.25, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      ctx.strokeStyle = `hsl(${hue} 75% 60%)`;
+      ctx.lineWidth = r * 1.2;
+      ctx.stroke();
+    }
+    if (skin.stripe > 0 && this.quality !== 'high') {
       // Stripes: every other run of `stripe` segments in the second hue.
       ctx.strokeStyle = `hsl(${hueB} 80% 58%)`;
       ctx.beginPath();

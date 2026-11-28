@@ -368,3 +368,11 @@ The lobby was one small box over the game; the owner found it far below the comp
 - **Layout:** it stacks to one column on narrow screens and compacts on short (landscape phone) screens.
 
 Deliberately not copied from the competitor: their name and wordmark, colours, hexagon background, cross-promotion strip and copy.
+- **Polish pass (same day):**
+  - line icons drawn for the project in place of emoji
+  - a header with a welcome line, a SOL price chip and icon buttons for sound, settings, help and FAQ
+  - snakes drawn as shaded scale segments (high quality only; Low keeps the flat tube), both in the lobby and in game
+  - decorative snakes roaming behind the lobby, from a fixed-seed local PRNG and off when the player prefers reduced motion
+  - a connection and ping chip on the play card
+  - a "How it works" card, whose third step states the fee
+  - card headers with dividers and a soft top highlight
