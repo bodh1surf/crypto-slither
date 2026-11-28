@@ -93,6 +93,7 @@ export class AccountUi {
     this.modal.addEventListener('click', (e) => {
       if (e.target === this.modal) this.close();
     });
+    window.addEventListener('keydown', (e) => this.trapKeys(e));
     void this.renderFooter();
   }
 
@@ -262,23 +263,62 @@ export class AccountUi {
     );
   }
 
+  private opener: HTMLElement | null = null;
+
+  /** Show a dialog: Escape or the X closes it, Tab stays inside, focus returns to the opener. */
   private open(...content: Node[]): void {
     const box = el('div', { className: 'panel modal-box' });
-    box.append(
-      ...content,
-      el('button', {
-        className: 'link close',
-        textContent: t('close'),
-        onclick: () => this.close(),
-      }),
-    );
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    const x = el('button', {
+      className: 'icon-btn modal-x',
+      ariaLabel: t('close'),
+      title: t('close'),
+    });
+    x.textContent = '✕';
+    x.onclick = () => this.close();
+    box.append(x, ...content);
+    if (this.modal.hidden && document.activeElement instanceof HTMLElement) {
+      this.opener = document.activeElement;
+    }
     this.modal.replaceChildren(box);
     this.modal.hidden = false;
+    const first = box.querySelector<HTMLElement>(
+      'input:not([type=hidden]), select, textarea, button:not(.modal-x)',
+    );
+    (first ?? x).focus();
   }
 
   close(): void {
     this.modal.hidden = true;
     this.modal.replaceChildren();
+    this.opener?.focus();
+    this.opener = null;
+  }
+
+  private trapKeys(e: KeyboardEvent): void {
+    if (this.modal.hidden) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      this.close();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const items = [
+      ...this.modal.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select, textarea',
+      ),
+    ].filter((n) => n.offsetParent !== null);
+    if (items.length === 0) return;
+    const firstItem = items[0] as HTMLElement;
+    const lastItem = items[items.length - 1] as HTMLElement;
+    if (e.shiftKey && document.activeElement === firstItem) {
+      e.preventDefault();
+      lastItem.focus();
+    } else if (!e.shiftKey && document.activeElement === lastItem) {
+      e.preventDefault();
+      firstItem.focus();
+    }
   }
 
   private async loadTerms(): Promise<Terms> {

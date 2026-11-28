@@ -1,6 +1,6 @@
 /**
- * Generates the PWA / home-screen icons (original artwork: a coiled snake and
- * a gold orb on the game's dark background). Pure Node: no image libraries.
+ * Generates the PWA / home-screen icons (original artwork: a coiled violet snake
+ * around a gold orb on the game's dark background). Pure Node: no image libraries.
  *
  *   pnpm exec tsx tools/gen-icons.ts
  */
@@ -63,11 +63,12 @@ function icon(size: number): Buffer {
     for (let turn = 0; turn < 3; turn++) {
       const target = 0.25 + ((a + Math.PI) / (2 * Math.PI) + turn) * 0.19;
       if (target < 0.86 && Math.abs(r - target) < 0.065) {
-        const shade = 150 + Math.round(60 * (1 - target));
-        return [60, shade + 40, 110];
+        // Violet snake, lighter towards the centre (Electric violet theme).
+        const k = 1 - target;
+        return [110 + Math.round(60 * k), 70 + Math.round(50 * k), 220 + Math.round(30 * k)];
       }
     }
-    return [11, 15, 23];
+    return [10, 8, 20];
   });
 }
 

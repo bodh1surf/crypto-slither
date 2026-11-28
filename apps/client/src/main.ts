@@ -13,6 +13,9 @@ import {
 import { AccountUi } from './account.js';
 import { sfx, unlockAudioOnFirstGesture } from './audio.js';
 import { Minimap } from './minimap.js';
+import './styles/tokens.css';
+import './styles/app.css';
+import './styles/lobby.css';
 import { onSettings } from './settings.js';
 import { startLobbyArt } from './lobbyArt.js';
 import { icon } from './icons.js';

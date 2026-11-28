@@ -1,0 +1,16 @@
+/**
+ * Canvas colours for the Electric violet theme. Mirrors src/styles/tokens.css,
+ * which canvas drawing cannot read cheaply every frame. Change both together.
+ */
+export const THEME = {
+  bg0: '#0a0814',
+  grid: 'rgba(167, 139, 250, 0.06)',
+  outsideWall: 'rgba(10, 8, 20, 0.72)',
+  wall: '#ff4d6a',
+  wallGlow: 'rgba(255, 77, 106, 0.55)',
+  gold: '#f5c542',
+  text: 'rgba(243, 240, 255, 0.85)',
+  minimapBg: 'rgba(19, 16, 42, 0.82)',
+  minimapDot: 'rgba(243, 240, 255, 0.75)',
+  violet: '#8b5cf6',
+} as const;

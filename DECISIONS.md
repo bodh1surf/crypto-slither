@@ -376,3 +376,20 @@ Deliberately not copied from the competitor: their name and wordmark, colours, h
   - a connection and ping chip on the play card
   - a "How it works" card, whose third step states the fee
   - card headers with dividers and a soft top highlight
+
+## Electric violet theme, phase 1 of the UI upgrade (2026-11-28)
+
+The owner chose purple and asked for a complete UI upgrade. They also asked to copy the competitor's UI exactly in purple. We match the genre's features and structure but keep our own visual design (recolouring a copied layout is still copying), so the competitor is used only as a checklist of features. The plan and its rules are in the session plan file.
+
+- **Styles moved out of `index.html`:** all colours now come from `src/styles/tokens.css`, and canvas drawing reads the same values from `src/theme.ts`.
+  - `src/styles/app.css` holds base, game, panel and modal styles; `src/styles/lobby.css` holds lobby, settings and spectate.
+  - The only literal colours left are the white QR tile and the Google and Discord brand buttons.
+- **Colour meanings:** gold means money only (amounts, the cash-out button). Violet is the action colour, blue marks practice, red the wall and danger.
+- **Logo and icons:** the icon (coiled snake around a gold orb) is now violet and is also the lobby's logo mark and favicon. Theme colour is `#0a0814`.
+- **Dialogs:**
+  - Escape closes them, Tab stays inside, and focus returns to what opened them.
+  - Each has a ✕ button, `role="dialog"` and a blurred violet backdrop.
+- **Small fixes:**
+  - checkboxes sit next to their labels in every dialog
+  - there's a visible focus ring
+  - the legal footer is hidden in game (it sat under the cash-out button)

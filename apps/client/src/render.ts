@@ -12,6 +12,7 @@ import {
   type PelletView,
   type SnakeView,
 } from '@arena/shared';
+import { THEME } from './theme.js';
 
 export interface Scene {
   camX: number;
@@ -62,7 +63,7 @@ export class Renderer {
     const { ctx } = this;
     const scale = s.zoom * Math.min(1, Math.max(0.6, Math.min(this.w, this.h) / 900));
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = '#0b0f17';
+    ctx.fillStyle = THEME.bg0;
     ctx.fillRect(0, 0, this.w, this.h);
 
     ctx.save();
@@ -82,9 +83,9 @@ export class Renderer {
 
     for (const o of s.orbs) {
       const r = 6 + Math.min(10, Math.sqrt(Number(o.valueCents)) * 1.5);
-      ctx.fillStyle = '#f5c542';
+      ctx.fillStyle = THEME.gold;
       if (this.quality === 'high') {
-        ctx.shadowColor = '#f5c542';
+        ctx.shadowColor = THEME.gold;
         ctx.shadowBlur = 12;
       }
       ctx.beginPath();
@@ -109,7 +110,7 @@ export class Renderer {
     const halfH = this.h / 2 / scale;
     const x0 = Math.floor((s.camX - halfW) / step) * step;
     const y0 = Math.floor((s.camY - halfH) / step) * step;
-    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+    ctx.strokeStyle = THEME.grid;
     ctx.lineWidth = 1 / scale;
     ctx.beginPath();
     for (let x = x0; x < s.camX + halfW; x += step) {
@@ -130,10 +131,10 @@ export class Renderer {
     ctx.beginPath();
     ctx.rect(s.camX - 1e5, s.camY - 1e5, 2e5, 2e5);
     ctx.arc(0, 0, s.wallRadius, 0, Math.PI * 2, true);
-    ctx.fillStyle = 'rgba(120, 10, 20, 0.35)';
+    ctx.fillStyle = THEME.outsideWall;
     ctx.fill();
     ctx.restore();
-    ctx.strokeStyle = '#ff3b4e';
+    ctx.strokeStyle = THEME.wall;
     ctx.lineWidth = 6;
     ctx.beginPath();
     ctx.arc(0, 0, s.wallRadius, 0, Math.PI * 2);
@@ -295,7 +296,7 @@ export class Renderer {
 
     // Cashout ring: only sent to players near this snake.
     if ((sn.flags & SNAKE_FLAG.cashingOut) !== 0) {
-      ctx.strokeStyle = '#f5c542';
+      ctx.strokeStyle = THEME.gold;
       ctx.lineWidth = 4;
       ctx.setLineDash([10, 8]);
       ctx.lineDashOffset = -s.now / 30;
@@ -309,10 +310,10 @@ export class Renderer {
     // Gross carried value above the snake, visible to everyone in view.
     ctx.font = 'bold 18px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#f5c542';
+    ctx.fillStyle = THEME.gold;
     ctx.fillText(formatUsd(cents(sn.valueCents)), hx, hy - r - 26);
     ctx.font = '13px system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.fillStyle = THEME.text;
     ctx.fillText(s.names.get(sn.id) ?? '', hx, hy - r - 10);
   }
 }
