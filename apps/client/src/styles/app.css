@@ -1,7 +1,7 @@
 /* Base, game screen, panels, modals and account UI. Colours come from tokens.css. */
 :root {
   color-scheme: dark;
-  font-family: system-ui, sans-serif;
+  font-family: var(--font-text);
 }
 html,
 body {

@@ -14,6 +14,12 @@ import { AccountUi } from './account.js';
 import { sfx, unlockAudioOnFirstGesture } from './audio.js';
 import { Minimap } from './minimap.js';
 import './styles/tokens.css';
+// Light is the default theme (set on <html>); ?theme=refined|gold|neon previews the others.
+{
+  const theme = new URLSearchParams(location.search).get('theme');
+  if (theme && /^(refined|gold|neon|light|dark)$/.test(theme))
+    document.documentElement.dataset.theme = theme;
+}
 import './styles/app.css';
 import './styles/lobby.css';
 import { getSettings, onSettings } from './settings.js';

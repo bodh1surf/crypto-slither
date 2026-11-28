@@ -1197,3 +1197,45 @@ body.touch .hud-top {
   border-radius: 14px;
   backdrop-filter: blur(8px);
 }
+
+/* Display face for brand, headings and the numbers that matter. */
+.wordmark,
+.card-title,
+.wallet-big,
+button.cta,
+.panel h1,
+.modal-box h2,
+.lvl-badge,
+.hud-stats .v,
+.hud-top .title,
+.global-winnings .amount,
+.tutorial b,
+.mini-stat b,
+.death-stats b {
+  font-family: var(--font-display);
+}
+.wordmark {
+  font-weight: 700;
+  letter-spacing: -0.035em;
+}
+.card-title {
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+button.cta {
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+/* Small labels read better in the text face (the display face sets spaces very tight). */
+.card-title .chip,
+.card-title .actions,
+.mini-stat span,
+.death-stats span {
+  font-family: var(--font-text);
+  letter-spacing: 0;
+}
+.mini-stat b,
+.death-stats b {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}

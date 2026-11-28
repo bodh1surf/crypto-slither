@@ -1,4 +1,23 @@
 /*
+ * Self-hosted fonts (no third-party requests): Inter (SIL OFL) for text, Clash Display
+ * (ITF Free Font License, Fontshare) for headings and big numbers. Licences in /fonts.
+ */
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/InterVariable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Clash Display';
+  src: url('/fonts/ClashDisplay-Variable.woff2') format('woff2');
+  font-weight: 200 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+/*
  * Electric violet theme. Every colour in the UI comes from here; canvas
  * drawing reads the same values from src/theme.ts. Gold means money only.
  */
@@ -47,5 +66,139 @@
   --radius: 10px;
   --radius-lg: 16px;
   --shadow-card: 0 16px 48px rgb(0 0 0 / 0.5);
-  --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Clash Display', 'Segoe UI', system-ui, sans-serif;
+  --font-text: 'Inter', 'Segoe UI', system-ui, sans-serif;
+}
+
+/*
+ * Theme previews (?theme=gold | neon | light | refined). Only the tokens change;
+ * every screen follows. Temporary until the owner picks a theme.
+ */
+:root[data-theme='refined'] {
+  --bg-0: #0b0a12;
+  --bg-0-rgb: 11 10 18;
+  --bg-1: #14121f;
+  --bg-1-rgb: 20 18 31;
+  --bg-2: #1c1a2a;
+  --bg-2-rgb: 28 26 42;
+  --bg-3: #262338;
+  --bg-3-rgb: 38 35 56;
+  --bg-inset: #100e19;
+  --line-soft: #221f33;
+  --line: #2c2942;
+  --line-strong: #3d3959;
+  --text-strong: #f4f3f8;
+  --text: #c9c6d6;
+  --text-muted: #8a8699;
+  --info: #38bdf8;
+  --info-rgb: 56 189 248;
+}
+:root[data-theme='gold'] {
+  --bg-0: #09090b;
+  --bg-0-rgb: 9 9 11;
+  --bg-1: #121215;
+  --bg-1-rgb: 18 18 21;
+  --bg-2: #1a1a1f;
+  --bg-2-rgb: 26 26 31;
+  --bg-3: #24242b;
+  --bg-3-rgb: 36 36 43;
+  --bg-inset: #0e0e11;
+  --line-soft: #202026;
+  --line: #2b2b33;
+  --line-strong: #3d3d48;
+  --text-strong: #faf7ef;
+  --text: #d6d0c2;
+  --text-muted: #8f8a7e;
+  --link: #f2d27a;
+  --violet: #e8b93a;
+  --violet-rgb: 232 185 58;
+  --violet-strong: #c9971f;
+  --violet-soft: #f2d27a;
+  --on-violet: #241900;
+  --info: #7dd3fc;
+  --info-rgb: 125 211 252;
+}
+:root[data-theme='neon'] {
+  --bg-0: #060a1c;
+  --bg-0-rgb: 6 10 28;
+  --bg-1: #0c1330;
+  --bg-1-rgb: 12 19 48;
+  --bg-2: #121c42;
+  --bg-2-rgb: 18 28 66;
+  --bg-3: #1b2756;
+  --bg-3-rgb: 27 39 86;
+  --bg-inset: #080e26;
+  --line-soft: #1a2552;
+  --line: #24336b;
+  --line-strong: #34478f;
+  --text-strong: #eef4ff;
+  --text: #b9c6ea;
+  --text-muted: #7484b3;
+  --link: #67e8f9;
+  --violet: #ff3cac;
+  --violet-rgb: 255 60 172;
+  --violet-strong: #e11d8f;
+  --violet-soft: #ff7ac6;
+  --on-violet: #ffffff;
+  --info: #22d3ee;
+  --info-rgb: 34 211 238;
+}
+:root[data-theme='light'] {
+  --bg-0: #f4f3f9;
+  --bg-0-rgb: 244 243 249;
+  --bg-1: #ffffff;
+  --bg-1-rgb: 255 255 255;
+  --bg-2: #f1effa;
+  --bg-2-rgb: 241 239 250;
+  --bg-3: #e6e2f7;
+  --bg-3-rgb: 230 226 247;
+  --bg-inset: #ece9f7;
+  --line-soft: #e6e3f1;
+  --line: #d9d5ea;
+  --line-strong: #c3bde0;
+  --text-strong: #15121f;
+  --text: #3d3852;
+  --text-muted: #6f6a85;
+  --text-disabled: #a8a3bd;
+  --link: #6d28d9;
+  --violet: #7c3aed;
+  --violet-rgb: 124 58 237;
+  --violet-strong: #6d28d9;
+  --violet-soft: #6d28d9;
+  --gold: #b7860b;
+  --info: #0284c7;
+  --info-rgb: 2 132 199;
+  --shadow-card: 0 10px 30px rgb(40 30 90 / 0.12);
+}
+
+/*
+ * The arena is always dark, so everything drawn over the game keeps the dark tokens
+ * even in the light theme: the in-game display, banners, death and spectate panels.
+ */
+:root[data-theme='light']
+  :is(.hud, #practiceBanner, .tutorial, #spectateBar, #death, .minimap-toggle, .boost-btn, .toast),
+:root[data-theme='light'] #menu[hidden] ~ .account-bar {
+  --bg-0: #0a0814;
+  --bg-0-rgb: 10 8 20;
+  --bg-1: #13102a;
+  --bg-1-rgb: 19 16 42;
+  --bg-2: #1b1736;
+  --bg-2-rgb: 27 23 54;
+  --bg-3: #251f48;
+  --bg-3-rgb: 37 31 72;
+  --bg-inset: #0e0b20;
+  --line-soft: #231e44;
+  --line: #2e2856;
+  --line-strong: #40387a;
+  --text-strong: #f3f0ff;
+  --text: #cfc8ef;
+  --text-muted: #8a82b3;
+  --text-disabled: #5a5380;
+  --link: #b9a3ff;
+  --violet-soft: #a78bfa;
+  --gold: #f5c542;
+  --info: #60a5fa;
+  --info-rgb: 96 165 250;
+  --shadow-card: 0 16px 48px rgb(0 0 0 / 0.5);
+  color: var(--text);
 }

@@ -462,3 +462,14 @@ The owner chose unique display names, so a name now identifies exactly one playe
   - A `friendships` table holds one row per pair (pending → accepted). Asking someone who already asked you accepts. Limits: 200 friends and 50 open requests, plus the auth rate limit on requests.
   - Remove covers decline, cancel and unfriend.
   - The online dot comes from the live game session (`SessionManager.isConnected`), exposed to account routes through `fastify.isOnline`. The card refreshes every 30 s.
+
+## Clean light theme and real fonts (2026-11-28)
+
+- **Theme:** the owner chose Clean light. It's the default (`<html data-theme="light">`) for the lobby and dialogs.
+  - The arena stays dark. Everything drawn over the game (the in-game display, banners, tutorial, death and spectate panels, and the header during play) keeps the dark tokens.
+  - `?theme=refined|gold|neon` still previews the other options. Screenshots are in `docs/theme-previews/`.
+- **Fonts, self-hosted (no requests to Google):**
+  - Inter 4.1, the variable font (SIL OFL), for text, from the official GitHub release.
+  - Clash Display, the variable font (ITF Free Font License from Fontshare, free for commercial use), for the wordmark, headings and big numbers.
+  - Licences are in `apps/client/public/fonts/`.
+  - Small chips and labels stay in Inter, because the display face sets spaces very tight.
