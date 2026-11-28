@@ -9,6 +9,7 @@ import {
   WALL_CONTRACT_TICKS,
   createBody,
   decodeMinimap,
+  xpForLevel,
   type ServerControl,
 } from '@arena/shared';
 import { buySkin, equipSkin, equippedSkin, ownedSkins } from '../src/auth/cosmetics.js';
@@ -230,6 +231,22 @@ describe('cosmetics shop', () => {
     expect(await buySkin(db, a, paidSkin.id, silentLog)).toEqual({ ok: true, alreadyOwned: true });
     expect(await equipSkin(db, a, paidSkin.id)).toBe(true);
     expect(await equippedSkin(db, a)).toBe(paidSkin.id);
+  });
+
+  it('level rewards unlock from their level, are never sold, and need no grant', async () => {
+    const reward = SKINS.find((s) => s.unlockLevel !== undefined)!;
+    const a = await account(10_000n);
+    expect(await ownedSkins(db, a)).not.toContain(reward.id);
+    expect(await buySkin(db, a, reward.id, silentLog)).toEqual({ ok: false, error: 'locked' });
+    expect(await equipSkin(db, a, reward.id)).toBe(false);
+    expect(await playerBalanceCents(db, a)).toBe(10_000n); // nothing was charged
+    await db.query('UPDATE accounts SET xp = $2 WHERE id = $1', [
+      a.toString(),
+      xpForLevel(reward.unlockLevel!),
+    ]);
+    expect(await ownedSkins(db, a)).toContain(reward.id);
+    expect(await equipSkin(db, a, reward.id)).toBe(true);
+    expect(await equippedSkin(db, a)).toBe(reward.id);
   });
 
   it('rejects unknown skins', async () => {

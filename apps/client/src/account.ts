@@ -11,6 +11,7 @@ import {
   lamports,
   levelOf,
   microUsdPerSol,
+  nextLevelReward,
   skinById,
 } from '@arena/shared';
 import { t } from './copy/index.js';
@@ -27,6 +28,9 @@ interface Me {
   balanceCents: string;
   needsTermsAcceptance: boolean;
   xp: number;
+  gamesPlayed: number;
+  kills: number;
+  cashouts: number;
   showOnLeaderboard: boolean;
 }
 
@@ -803,6 +807,20 @@ export class AccountUi {
           el('span', { textContent: t('levelShort', { level: String(lv.level + 1) }) }),
         ),
         el('div', { className: 'track' }, fill),
+        ...((): HTMLElement[] => {
+          const next = nextLevelReward(lv.level);
+          return next
+            ? [
+                el('div', {
+                  className: 'next-reward',
+                  textContent: t('nextReward', {
+                    level: String(next.unlockLevel),
+                    reward: next.name,
+                  }),
+                }),
+              ]
+            : [];
+        })(),
       ),
     );
 
@@ -847,6 +865,33 @@ export class AccountUi {
       }),
     );
 
+    const statsCard = $('statsCard');
+    if (statsCard) {
+      statsCard.hidden = me === null;
+      if (me) {
+        const stat = (label: string, value: string): HTMLElement =>
+          el(
+            'div',
+            { className: 'mini-stat' },
+            el('b', { textContent: value }),
+            el('span', { textContent: label }),
+          );
+        statsCard.replaceChildren(
+          el(
+            'h2',
+            { className: 'card-title' },
+            el('span', { className: 'ct' }, icon('signal'), t('yourStats')),
+          ),
+          el(
+            'div',
+            { className: 'mini-stats' },
+            stat(t('statGames'), String(me.gamesPlayed)),
+            stat(t('statKills'), String(me.kills)),
+            stat(t('statCashouts'), String(me.cashouts)),
+          ),
+        );
+      }
+    }
     const howCard = $('howCard');
     if (howCard && howCard.childElementCount === 0) {
       const step = (n: string, title: CopyKey, body: CopyKey): HTMLElement =>
@@ -1138,7 +1183,13 @@ export class AccountUi {
   // --------------------------------------------------------------- skins
   private async showSkins(): Promise<void> {
     const r = await api<{
-      skins: { id: string; name: string; priceCents: string; owned: boolean }[];
+      skins: {
+        id: string;
+        name: string;
+        priceCents: string;
+        owned: boolean;
+        unlockLevel: number | null;
+      }[];
       equipped: string;
     }>('/api/cosmetics');
     if (!r.ok) return;
@@ -1148,17 +1199,20 @@ export class AccountUi {
     for (const s of r.data.skins) {
       const price = BigInt(s.priceCents);
       const equipped = s.id === r.data.equipped;
+      const locked = s.unlockLevel !== null && !s.owned;
       const label = equipped
         ? t('skinEquipped')
         : s.owned
           ? t('skinEquip')
-          : t('skinBuy', { price: formatUsd(cents(price)) });
+          : locked
+            ? t('skinUnlockAt', { level: String(s.unlockLevel) })
+            : t('skinBuy', { price: formatUsd(cents(price)) });
       // Buying spends balance and cannot be undone: the first click asks to confirm.
       let confirming = false;
       const btn = el('button', {
-        className: s.owned ? 'secondary small' : 'primary small',
+        className: s.owned || locked ? 'secondary small' : 'primary small',
         textContent: label,
-        disabled: equipped,
+        disabled: equipped || locked,
         onclick: async () => {
           if (!s.owned && !confirming) {
             confirming = true;
@@ -1181,13 +1235,18 @@ export class AccountUi {
           void this.showSkins();
         },
       });
-      const priceText = price === 0n ? t('skinFree') : formatUsd(cents(price));
+      const priceText =
+        s.unlockLevel !== null
+          ? t('levelShort', { level: String(s.unlockLevel) })
+          : price === 0n
+            ? t('skinFree')
+            : formatUsd(cents(price));
       const canvas = el('canvas', { className: 'skin-card-preview' });
       previews.push({ canvas, wire: skinById(s.id)?.wireId ?? 0 });
       list.append(
         el(
           'div',
-          { className: equipped ? 'skin-card on' : 'skin-card' },
+          { className: equipped ? 'skin-card on' : locked ? 'skin-card locked' : 'skin-card' },
           canvas,
           el(
             'div',

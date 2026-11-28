@@ -424,6 +424,7 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
         wireId: s.wireId,
         name: s.name,
         priceCents: s.priceCents.toString(),
+        unlockLevel: s.unlockLevel ?? null,
         owned: owned.includes(s.id),
       })),
       equipped,

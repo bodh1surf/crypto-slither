@@ -5,14 +5,14 @@
  * ledger idempotency key (account, skin) makes a double purchase impossible.
  */
 import { randomUUID } from 'node:crypto';
-import { DEFAULT_SKIN, SKINS, skinById } from '@arena/shared';
+import { DEFAULT_SKIN, SKINS, isFreeSkin, levelOf, skinById } from '@arena/shared';
 import { tx, type Db, type Queryable } from '../db/db.js';
 import { L, playerBalanceCents, postEntry } from '../ledger/ledger.js';
 import type { Logger } from '../logger.js';
 
 export type BuyResult =
   | { ok: true; alreadyOwned: boolean }
-  | { ok: false; error: 'unknown_skin' | 'insufficient_balance' };
+  | { ok: false; error: 'unknown_skin' | 'insufficient_balance' | 'locked' };
 
 export async function ownedSkins(q: Queryable, accountId: bigint): Promise<string[]> {
   const r = await q.query<{ skin_id: string }>(
@@ -20,7 +20,16 @@ export async function ownedSkins(q: Queryable, accountId: bigint): Promise<strin
     [accountId.toString()],
   );
   const owned = new Set(r.rows.map((x) => x.skin_id));
-  for (const s of SKINS) if (s.priceCents === 0n) owned.add(s.id); // free skins are always owned
+  for (const s of SKINS) if (isFreeSkin(s)) owned.add(s.id); // free skins are always owned
+  // Level rewards are owned from their level up, derived from XP (nothing to grant or revoke).
+  if (SKINS.some((s) => s.unlockLevel !== undefined)) {
+    const x = await q.query<{ xp: bigint }>('SELECT xp FROM accounts WHERE id = $1', [
+      accountId.toString(),
+    ]);
+    const level = levelOf(Number(x.rows[0]?.xp ?? 0n)).level;
+    for (const s of SKINS)
+      if (s.unlockLevel !== undefined && level >= s.unlockLevel) owned.add(s.id);
+  }
   return [...owned];
 }
 
@@ -41,6 +50,12 @@ export async function buySkin(
 ): Promise<BuyResult> {
   const skin = skinById(skinId);
   if (!skin) return { ok: false, error: 'unknown_skin' };
+  if (skin.unlockLevel !== undefined) {
+    // Level rewards are earned, never sold.
+    return (await ownedSkins(db, accountId)).includes(skin.id)
+      ? { ok: true, alreadyOwned: true }
+      : { ok: false, error: 'locked' };
+  }
   if (skin.priceCents === 0n) return { ok: true, alreadyOwned: true };
   const correlationId = randomUUID();
   const res = await tx(db, async (t): Promise<BuyResult> => {

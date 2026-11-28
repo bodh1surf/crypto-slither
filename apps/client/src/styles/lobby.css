@@ -1027,3 +1027,40 @@ body.touch .hud-top {
 .kill-feed {
   top: 52px !important;
 }
+
+.next-reward {
+  margin-top: 7px;
+  font-size: 12px;
+  color: var(--violet-soft);
+}
+.card[hidden] {
+  display: none;
+}
+.mini-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.mini-stat {
+  padding: 10px 8px;
+  text-align: center;
+  background: var(--bg-2);
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+}
+.mini-stat b {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 20px;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+.mini-stat span {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.skin-card.locked canvas {
+  filter: grayscale(0.6) brightness(0.7);
+}

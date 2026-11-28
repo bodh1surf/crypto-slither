@@ -433,3 +433,10 @@ The owner chose purple and asked for a complete UI upgrade. They also asked to c
   - The minimap has a violet frame and a thin red wall line.
   - The cash-out label is shorter: "Hold Q · you get $X".
   - The practice banner is a small pill at the top.
+- **Phase 6, progression:**
+  - **Level rewards:** three new reward-only skins: Amethyst (Lv.3), Aurora (Lv.6) and Nebula (Lv.10).
+    - Ownership is derived from XP when skins are listed, so there's nothing to grant or revoke. They can't be bought, and the buy route returns `locked` below their level. Never random.
+    - Levels and designs are PLACEHOLDERS: owner decision.
+    - Using new skins rather than giving away paid ones keeps cosmetics revenue intact.
+  - **Lobby:** the XP bar shows the next reward, and signed-in players get a "Your stats" card (games, kills, cash-outs). The skins grid shows locked rewards.
+  - **Deferred: public profiles and friends.** Display names aren't unique, so neither a profile URL nor a friend request can name a player unambiguously. They need unique names first (a migration plus a "name taken" error at signup and on rename). Owner decision on whether to require unique names.

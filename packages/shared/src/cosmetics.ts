@@ -17,6 +17,11 @@ export interface Skin {
   hueA: number;
   hueB: number;
   stripe: number;
+  /**
+   * Level reward: owned automatically from this level up (derived from XP, never random,
+   * never sold). Cosmetic only, like every skin.
+   */
+  unlockLevel?: number;
 }
 
 export const SKINS: readonly Skin[] = [
@@ -67,7 +72,50 @@ export const SKINS: readonly Skin[] = [
     hueB: 30,
     stripe: 2,
   },
+  // Level rewards. PLACEHOLDER levels and designs until the owner decides (DECISIONS.md).
+  {
+    id: 'amethyst',
+    wireId: 7,
+    name: 'Amethyst',
+    priceCents: cents(0n),
+    hueA: 268,
+    hueB: 300,
+    stripe: 3,
+    unlockLevel: 3,
+  },
+  {
+    id: 'aurora',
+    wireId: 8,
+    name: 'Aurora',
+    priceCents: cents(0n),
+    hueA: 185,
+    hueB: 265,
+    stripe: 4,
+    unlockLevel: 6,
+  },
+  {
+    id: 'nebula',
+    wireId: 9,
+    name: 'Nebula',
+    priceCents: cents(0n),
+    hueA: 320,
+    hueB: 225,
+    stripe: 2,
+    unlockLevel: 10,
+  },
 ] as const;
+
+/** Free for everyone: no price and no level requirement. */
+export function isFreeSkin(s: Skin): boolean {
+  return s.priceCents === 0n && s.unlockLevel === undefined;
+}
+
+/** The next level reward above `level`, if any. */
+export function nextLevelReward(level: number): Skin | undefined {
+  return SKINS.filter((s) => s.unlockLevel !== undefined && s.unlockLevel > level).sort(
+    (a, b) => (a.unlockLevel ?? 0) - (b.unlockLevel ?? 0),
+  )[0];
+}
 
 export const DEFAULT_SKIN = 'classic';
 
