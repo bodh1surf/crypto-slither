@@ -12,6 +12,7 @@ import {
   type PelletView,
   type SnakeView,
 } from '@arena/shared';
+import { Rng } from '@arena/shared';
 import { THEME } from './theme.js';
 
 export interface Scene {
@@ -25,6 +26,19 @@ export interface Scene {
   orbs: OrbView[];
   names: Map<number, string>;
   now: number;
+  /** Where the player is steering (radians); own snake's eyes look there. */
+  selfAim?: number;
+}
+
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  max: number;
+  color: string;
+  size: number;
 }
 
 const hueFor = (id: number): number => (id * 137.508) % 360;
@@ -35,6 +49,11 @@ export class Renderer {
   private h = 0;
   private dpr = 1;
   private quality: 'high' | 'low' = 'high';
+  private particles: Particle[] = [];
+  private lastNow = 0;
+  /** Cosmetic only: a fixed-seed PRNG so effects never touch Math.random. */
+  private readonly fx = new Rng(0x5eed);
+  private vignette: CanvasGradient | null = null;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
@@ -57,6 +76,48 @@ export class Renderer {
     this.h = this.canvas.clientHeight;
     this.canvas.width = Math.floor(this.w * this.dpr);
     this.canvas.height = Math.floor(this.h * this.dpr);
+    this.vignette = null;
+  }
+
+  /** A burst of sparks in world space (death, cash-out). High quality only. */
+  burst(x: number, y: number, colors: readonly string[], count: number): void {
+    if (this.quality !== 'high') return;
+    for (let i = 0; i < count; i++) {
+      const a = this.fx.range(0, Math.PI * 2);
+      const v = this.fx.range(1.5, 6);
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * v,
+        vy: Math.sin(a) * v,
+        life: 0,
+        max: this.fx.range(500, 1000),
+        color: colors[i % colors.length] ?? THEME.gold,
+        size: this.fx.range(2, 5),
+      });
+    }
+  }
+
+  private stepParticles(dt: number): void {
+    const { ctx } = this;
+    const keep: Particle[] = [];
+    for (const p of this.particles) {
+      p.life += dt;
+      if (p.life >= p.max) continue;
+      p.x += p.vx * (dt / 16);
+      p.y += p.vy * (dt / 16);
+      p.vx *= 0.96;
+      p.vy *= 0.96;
+      const k = 1 - p.life / p.max;
+      ctx.globalAlpha = k;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size * (0.5 + k * 0.5), 0, Math.PI * 2);
+      ctx.fill();
+      keep.push(p);
+    }
+    ctx.globalAlpha = 1;
+    this.particles = keep.length > 600 ? keep.slice(-600) : keep;
   }
 
   draw(s: Scene): void {
@@ -71,36 +132,108 @@ export class Renderer {
     ctx.scale(scale, scale);
     ctx.translate(-s.camX, -s.camY);
 
-    if (this.quality === 'high') this.drawGrid(s, scale);
+    const high = this.quality === 'high';
+    const dt = this.lastNow === 0 ? 16 : Math.min(50, s.now - this.lastNow);
+    this.lastNow = s.now;
+    if (high) this.drawGrid(s, scale);
     this.drawWall(s);
 
     for (const p of s.pellets) {
-      ctx.fillStyle = `hsl(${(Math.abs(p.x * 7 + p.y * 13) % 360).toFixed(0)} 70% 60%)`;
+      const hue = (Math.abs(p.x * 7 + p.y * 13) % 360).toFixed(0);
+      const r = 3 + p.mass;
+      if (high) {
+        ctx.fillStyle = `hsl(${hue} 85% 62% / 0.16)`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r * 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = `hsl(${hue} 75% 62%)`;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 3 + p.mass, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
       ctx.fill();
     }
 
     for (const o of s.orbs) {
       const r = 6 + Math.min(10, Math.sqrt(Number(o.valueCents)) * 1.5);
-      ctx.fillStyle = THEME.gold;
-      if (this.quality === 'high') {
-        ctx.shadowColor = THEME.gold;
-        ctx.shadowBlur = 12;
+      // Gold bobs gently and shines, so money reads differently from food.
+      const y = high ? o.y + Math.sin(s.now / 320 + o.x * 0.013) * 2 : o.y;
+      if (high) {
+        ctx.fillStyle = THEME.goldHalo;
+        ctx.beginPath();
+        ctx.arc(o.x, y, r * 1.9, 0, Math.PI * 2);
+        ctx.fill();
       }
+      ctx.fillStyle = THEME.gold;
       ctx.beginPath();
-      ctx.arc(o.x, o.y, r, 0, Math.PI * 2);
+      ctx.arc(o.x, y, r, 0, Math.PI * 2);
       ctx.fill();
+      if (high) {
+        ctx.fillStyle = THEME.goldDeep;
+        ctx.beginPath();
+        ctx.arc(o.x + r * 0.15, y + r * 0.2, r * 0.7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = THEME.gold;
+        ctx.beginPath();
+        ctx.arc(o.x - r * 0.08, y - r * 0.1, r * 0.66, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = THEME.shine;
+        ctx.beginPath();
+        ctx.arc(o.x - r * 0.35, y - r * 0.38, r * 0.28, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
-    ctx.shadowBlur = 0;
 
     // Draw others first, self on top.
     const ordered = [...s.snakes].sort(
       (a, b) => (a.id === s.selfId ? 1 : 0) - (b.id === s.selfId ? 1 : 0),
     );
-    for (const sn of ordered) this.drawSnake(sn, s);
+    for (const sn of ordered) {
+      if (high && (sn.flags & SNAKE_FLAG.boosting) !== 0) this.boostTrail(sn);
+      this.drawSnake(sn, s);
+    }
+    if (high) this.stepParticles(dt);
 
     ctx.restore();
+
+    if (high) {
+      this.vignette ??= (() => {
+        const g = ctx.createRadialGradient(
+          this.w / 2,
+          this.h / 2,
+          Math.min(this.w, this.h) * 0.35,
+          this.w / 2,
+          this.h / 2,
+          Math.max(this.w, this.h) * 0.75,
+        );
+        g.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        g.addColorStop(1, THEME.vignette);
+        return g;
+      })();
+      ctx.fillStyle = this.vignette;
+      ctx.fillRect(0, 0, this.w, this.h);
+    }
+  }
+
+  /** Sparks shed from the tail while boosting. */
+  private boostTrail(sn: SnakeView): void {
+    const n = sn.points.length >> 1;
+    if (n < 2) return;
+    const tx = sn.points[(n - 1) * 2] as number;
+    const ty = sn.points[(n - 1) * 2 + 1] as number;
+    const skin = skinByWire(sn.skin ?? 0);
+    const hue = skin.hueA < 0 ? hueFor(sn.id) : skin.hueA;
+    for (let i = 0; i < 2; i++) {
+      this.particles.push({
+        x: tx + this.fx.range(-6, 6),
+        y: ty + this.fx.range(-6, 6),
+        vx: this.fx.range(-0.6, 0.6),
+        vy: this.fx.range(-0.6, 0.6),
+        life: 0,
+        max: this.fx.range(300, 600),
+        color: `hsl(${hue} 90% 66%)`,
+        size: this.fx.range(1.5, 3.5),
+      });
+    }
   }
 
   private drawGrid(s: Scene, scale: number): void {
@@ -134,11 +267,30 @@ export class Renderer {
     ctx.fillStyle = THEME.outsideWall;
     ctx.fill();
     ctx.restore();
-    ctx.strokeStyle = THEME.wall;
-    ctx.lineWidth = 6;
     ctx.beginPath();
     ctx.arc(0, 0, s.wallRadius, 0, Math.PI * 2);
-    ctx.stroke();
+    if (this.quality === 'high') {
+      // An energy barrier: wide soft glow, a pulsing band, then a hard core line.
+      const pulse = 0.75 + 0.25 * Math.sin(s.now / 260);
+      ctx.strokeStyle = THEME.wallGlow;
+      ctx.globalAlpha = 0.18 * pulse;
+      ctx.lineWidth = 34;
+      ctx.stroke();
+      ctx.globalAlpha = 0.35 * pulse;
+      ctx.lineWidth = 14;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = THEME.wall;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.strokeStyle = THEME.wallCore;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = THEME.wall;
+      ctx.lineWidth = 6;
+      ctx.stroke();
+    }
   }
 
   /** Draw snakes on a transparent canvas with no labels (lobby decoration). */
@@ -280,16 +432,19 @@ export class Renderer {
     ctx.fill();
     const ex = Math.cos(sn.angle);
     const ey = Math.sin(sn.angle);
+    const look = sn.id === s.selfId && s.selfAim !== undefined ? s.selfAim : sn.angle;
+    const lx = Math.cos(look);
+    const ly = Math.sin(look);
     for (const side of [-1, 1]) {
       const px = hx + ex * r * 0.4 - ey * side * r * 0.45;
       const py = hy + ey * r * 0.4 + ex * side * r * 0.45;
-      ctx.fillStyle = '#fff';
+      ctx.fillStyle = THEME.eyeWhite;
       ctx.beginPath();
-      ctx.arc(px, py, r * 0.3, 0, Math.PI * 2);
+      ctx.arc(px, py, r * 0.32, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#111';
+      ctx.fillStyle = THEME.pupil;
       ctx.beginPath();
-      ctx.arc(px + ex * r * 0.1, py + ey * r * 0.1, r * 0.15, 0, Math.PI * 2);
+      ctx.arc(px + lx * r * 0.13, py + ly * r * 0.13, r * 0.16, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;

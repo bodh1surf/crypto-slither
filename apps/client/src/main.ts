@@ -27,6 +27,7 @@ import { Interpolator } from './interp.js';
 import { Net } from './net.js';
 import { Predictor } from './predict.js';
 import { Renderer } from './render.js';
+import { THEME } from './theme.js';
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -105,6 +106,7 @@ let lastPellets: PelletView[] = [];
 let lastOrbs: OrbView[] = [];
 const tracker = new BodyTracker();
 let divSamples: number[] = [];
+let massZoom = 1;
 let camX = 0;
 let camY = 0;
 let kicked = false;
@@ -168,6 +170,8 @@ function handleControl(m: ServerControl): void {
       break;
     case 'died': {
       sfx.death();
+      // Sparks where we died: gold (the value spilled) and violet.
+      renderer.burst(camX, camY, [THEME.gold, THEME.violet, THEME.gold], 48);
       selfId = 0;
       predictor.reset();
       const killer = m.killer ?? '';
@@ -316,10 +320,15 @@ function frame(now: number): void {
     lastSnap?.tick ?? 0,
     selfId !== 0 && ownView !== undefined,
   );
+  // Zoom out smoothly as the snake grows, so a big snake still sees around itself.
+  const mass = selfId !== 0 ? (predictor.state?.mass ?? 0) : 0;
+  const targetZoom = Math.max(0.78, Math.min(1, 1 / (1 + Math.max(0, Math.sqrt(mass) - 8) * 0.02)));
+  massZoom += (targetZoom - massZoom) * 0.04;
   renderer.draw({
     camX,
     camY,
-    zoom: input.zoom,
+    zoom: input.zoom * massZoom,
+    selfAim: input.angle,
     wallRadius: snap?.wallRadius ?? 0,
     snakes,
     selfId,

@@ -399,3 +399,11 @@ The owner chose purple and asked for a complete UI upgrade. They also asked to c
     - It stays hidden while nothing has been paid out, rather than showing $0.00.
   - **Leaderboard:** amounts are gold (money); the top three get violet rank chips and the leader's row is outlined.
   - **Discord:** the pill sits in the bottom-right corner.
+- **Phase 3, in-game visuals** (High quality only; Low keeps the old simple drawing):
+  - The wall is an energy barrier: a wide soft glow and a pulsing band around a hard core line.
+  - Pellets have a faint halo. Gold orbs bob gently and have a shaded body and a highlight, so money reads differently from food.
+  - Boosting snakes shed sparks from the tail. Your own death throws a gold and violet burst.
+  - Particles come from a fixed-seed local `Rng`, and are capped at 600.
+  - A soft screen vignette.
+  - The own snake's pupils look where the player is steering.
+  - The camera zooms out smoothly as the snake grows, to at most 0.78×, so the view stays inside the server's interest area.
