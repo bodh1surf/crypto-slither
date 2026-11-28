@@ -523,3 +523,46 @@ The owner chose unique display names, so a name now identifies exactly one playe
   - **Screen shake:** a short shake on your kill and your death. It's off under reduced motion, as is the rise of the floating amount.
   - **Touch wording:** the touch cash-out button reads "Hold to cash out" on two short lines, and the tutorial steps describe the on-screen controls. The fee is still stated in the last step.
 - **Declined:** making practice deliberately easy without saying so (a "false sense of security"). Every difficulty is labelled, and the easier one says it is easier.
+
+## Trust pages and account safety (2026-11-28)
+
+- **Trust pages** (`/fees`, `/fair-play`, `/status`) are separate light pages (Vite multi-page: `fees.html`, `fair-play.html`, `status.html`), linked from the lobby footer.
+  - **Fees:** the fee rule, per-game amounts that get your stake back and that make a profit, a calculator and worked examples.
+    - The numbers come from the shared tier table and the same integer rule the server uses.
+    - They show the cap honestly: in the $100 game the fee is $5 on any cash-out of $50 or more, so "stake back" there is $105.00.
+  - **Fair play:** what decides a game, the five random elements from `docs/CHANCE.md`, what we never do, the player rules, and our live reserves and payouts with Solscan links. It says what reserves prove and what they don't.
+  - **Status:** our own live checks (game tick, database, price feed, deposit and withdrawal loops, oldest queued withdrawal) plus incidents written by a person with `pnpm incident`.
+    - It says plainly that it runs on our servers. A third-party status page is still a later option.
+  - **Hosting:** production static hosting must serve `/fees` from `fees.html` (clean URLs). For nginx: `try_files $uri $uri.html $uri/ /index.html`.
+- **The lobby footer was invisible.** It was fixed under the lobby layer, so players never saw the operator name, Terms or payouts. It now ends the lobby's own scroll.
+- **Email** (`MAIL_PROVIDER=log|resend|postmark`):
+  - `log` (the default) writes messages and their links to the server log.
+  - Resend and Postmark are one HTTPS call each, with no SDK. Which provider to use is the owner's choice.
+  - Mainnet refuses to boot without a real provider and `PUBLIC_BASE_URL`.
+  - Sending never blocks or fails a request.
+- **Emailed links:**
+  - They are single-use and expire: verify after 48 h, reset after 30 min, address after 48 h.
+  - Only the sha256 of each link is stored.
+  - Links carry the token in the URL fragment (`/#reset=…`), so it never reaches server logs or Referer headers. The client removes it from the address bar at once.
+  - Each kind of email is capped per account per hour.
+- **Password reset:**
+  - The request answers the same whether or not the email exists.
+  - A reset signs out every device, confirms the email, and pauses withdrawals for `SECURITY_FREEZE_HOURS` (24).
+  - A signed-in password change signs out the other devices and also pauses withdrawals.
+  - Google-only accounts add a first password through the reset link.
+- **Two-factor sign-in (TOTP, RFC 6238):**
+  - It's optional. When it's on, signing in needs a code after the password (or after Google), through a 5-minute, 5-try ticket in an httpOnly cookie.
+  - **Secrets:** sealed at rest with AES-256-GCM under `TOTP_KEY` (required in production).
+  - **Replays:** each code works once, because the last used step is stored.
+  - **Recovery codes:** ten single-use codes, hashed, work for sign-in and for turning 2FA off. They don't work for withdrawals.
+  - **Turning it off:** needs a code, emails the owner, and pauses withdrawals.
+- **Withdrawal safety** (`WITHDRAW_SECURITY_HOLDS`, on by default; checked inside the withdrawal transaction):
+  - Withdrawals go only to saved addresses, at most 5 per account.
+  - A new address needs the emailed confirmation link and can be used `WITHDRAW_ADDRESS_HOLD_HOURS` (24) after it was added.
+  - Confirming an address also confirms the email.
+  - Withdrawals are refused while paused after a password or 2FA change.
+  - With 2FA on, every withdrawal needs a fresh code. Without it, withdrawals over `WITHDRAW_2FA_ABOVE_CENTS` ($50) are refused.
+  - A retry with the same client key returns the original withdrawal without asking for a code again.
+- **Session list:** the device (from the user agent), the sign-in time and a masked IP, with "Sign out everywhere else".
+- **Light theme status colours:** the light theme now has darker success, warning and danger shades, so status text meets WCAG AA on white. Overlays drawn on the arena keep the bright ones.
+- **Terms v2 to-do:** mention the address hold, the pause after security changes and the 2FA rule for large withdrawals. Editing v1 would change its hash, so it waits for v2.

@@ -21,6 +21,8 @@ import { Renderer } from './render.js';
 import { icon, type IconName } from './icons.js';
 import { previewVolume } from './audio.js';
 import { getSettings, updateSettings, type FpsCap, type Quality } from './settings.js';
+import { api, el } from './dom.js';
+import { SecurityUi, addressStatus, short, type SecuritySummary } from './security.js';
 
 interface Me {
   accountId: string;
@@ -51,31 +53,6 @@ interface DepositInfo {
   solanaPayUri: string;
 }
 
-async function api<T>(
-  path: string,
-  init?: { method?: string; body?: unknown },
-): Promise<{ ok: boolean; status: number; data: T }> {
-  const res = await fetch(path, {
-    method: init?.method ?? 'GET',
-    credentials: 'same-origin',
-    headers: init?.body !== undefined ? { 'content-type': 'application/json' } : {},
-    ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-  });
-  const data = (await res.json().catch(() => ({}))) as T;
-  return { ok: res.ok, status: res.status, data };
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  props: Partial<HTMLElementTagNameMap[K]> & { className?: string } = {},
-  ...children: (Node | string)[]
-): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  Object.assign(e, props);
-  for (const c of children) e.append(c);
-  return e;
-}
-
 /** Facebook, Instagram, TikTok and other in-app browsers break wallet deep links. */
 export function isInAppBrowser(ua = navigator.userAgent): boolean {
   return /FBAN|FBAV|Instagram|TikTok|BytedanceWebview|musical_ly/i.test(ua);
@@ -91,6 +68,13 @@ export class AccountUi {
   private readonly modal = el('div', { className: 'modal', hidden: true });
   /** Called when sign-in state changes so the game socket can reconnect with the new identity. */
   onIdentityChange: () => void = () => {};
+  private readonly security = new SecurityUi({
+    open: (...n) => this.open(...n),
+    close: () => this.close(),
+    refresh: () => this.refresh(),
+    identityChanged: () => this.onIdentityChange(),
+    showSignIn: () => void this.showAuth('login'),
+  });
 
   constructor(private readonly moneyEnabled: boolean) {
     document.body.append(this.bar, this.modal);
@@ -98,6 +82,8 @@ export class AccountUi {
       if (e.target === this.modal) this.close();
     });
     window.addEventListener('keydown', (e) => this.trapKeys(e));
+    // An emailed link pasted into a tab that already has the game open is only a hash change.
+    window.addEventListener('hashchange', () => void this.handleLinks());
     void this.renderFooter();
     if (moneyEnabled) this.startGlobalWinnings();
   }
@@ -193,6 +179,7 @@ export class AccountUi {
         textContent: t('wallet'),
         onclick: () => void this.showWallet(),
       }),
+      this.iconButton('shield', t('security'), () => void this.security.show()),
       this.iconButton('logout', t('signOut'), () => {
         void (async () => {
           await api('/api/auth/logout', { method: 'POST', body: {} });
@@ -435,6 +422,16 @@ export class AccountUi {
         textContent: mode === 'signup' ? t('createAccount') : t('signIn'),
       }),
     );
+    if (mode === 'login') {
+      form.append(
+        el('button', {
+          type: 'button',
+          className: 'link',
+          textContent: t('forgotPassword'),
+          onclick: () => this.security.forgotPassword(email.value),
+        }),
+      );
+    }
     form.append(
       el('button', {
         type: 'button',
@@ -446,7 +443,7 @@ export class AccountUi {
     form.onsubmit = async (e) => {
       e.preventDefault();
       err.textContent = '';
-      let r: { ok: boolean; data: { message?: string; error?: string } };
+      let r: { ok: boolean; data: { message?: string; error?: string; needs2fa?: boolean } };
       if (mode === 'signup') {
         const terms = await this.loadTerms();
         r = await api('/api/auth/signup', {
@@ -471,11 +468,25 @@ export class AccountUi {
         err.textContent = r.data.message ?? r.data.error ?? 'Something went wrong.';
         return;
       }
+      if (r.data.needs2fa) {
+        this.security.twoFactorPrompt();
+        return;
+      }
       this.close();
       await this.refresh();
       this.onIdentityChange();
     };
     this.open(form);
+  }
+
+  /** Links from our emails (#verify=, #reset=, #address=), the Google 2FA step, and #terms. */
+  async handleLinks(): Promise<void> {
+    if (location.hash === '#terms') {
+      history.replaceState(null, '', location.pathname + location.search);
+      await this.showTerms(false);
+      return;
+    }
+    await this.security.handleLinks();
   }
 
   private async showTerms(requireAcceptance: boolean): Promise<void> {
@@ -610,12 +621,11 @@ export class AccountUi {
 
   private async withdrawSection(): Promise<Node[]> {
     const amount = el('input', { placeholder: t('withdrawAmount'), inputMode: 'decimal' });
-    const address = el('input', {
-      placeholder: t('withdrawAddress'),
-      autocomplete: 'off',
-      spellcheck: false,
-    });
     const msg = el('p', { className: 'muted' });
+    // Account safety: saved addresses only, a 2FA code when it is on, and the pause after changes.
+    const sec = await api<SecuritySummary>('/api/security');
+    const s = sec.ok ? sec.data : null;
+    const holds = s?.securityHolds === true;
     // Amount helpers: a slider over the balance and MAX (display only; the server checks).
     const balance = BigInt(this.me?.balanceCents ?? '0');
     const show = (c: bigint): string =>
@@ -645,19 +655,98 @@ export class AccountUi {
         resetConfirm();
       },
     });
-    const pasteBtn = el('button', {
-      type: 'button',
-      className: 'secondary small',
-      textContent: t('paste'),
-      onclick: async () => {
-        try {
-          address.value = (await navigator.clipboard.readText()).trim();
-          resetConfirm();
-        } catch {
-          msg.textContent = t('pasteFailed');
-        }
-      },
-    });
+
+    // Where the money goes: a saved, ready address (with holds on), else a typed address.
+    let destination: () => string;
+    const destNodes: Node[] = [];
+    let blocked = false;
+    if (holds && s) {
+      const ready = s.addresses.filter((a) => a.status === 'ready');
+      const select = el('select', { ariaLabel: t('wdSendTo') });
+      for (const a of s.addresses) {
+        const name = a.label ? `${a.label} · ${short(a.address)}` : short(a.address);
+        select.append(
+          el('option', {
+            value: a.address,
+            disabled: a.status !== 'ready',
+            textContent: a.status === 'ready' ? name : `${name} · ${addressStatus(a)}`,
+          }),
+        );
+      }
+      if (ready[0]) select.value = ready[0].address;
+      select.onchange = () => resetConfirm();
+      destination = () => select.value;
+      if (!s.emailVerified)
+        destNodes.push(
+          el('p', { className: 'muted', textContent: t('verifyBanner', { email: s.email }) }),
+        );
+      if (s.withdrawalsFrozenUntil) {
+        blocked = true;
+        destNodes.push(
+          el('p', {
+            className: 'notice-box',
+            textContent: t('secFrozen', {
+              when: new Date(s.withdrawalsFrozenUntil).toLocaleString(),
+            }),
+          }),
+        );
+      }
+      if (ready.length === 0) {
+        blocked = true;
+        // Say what is actually in the way: no address yet, the email link, or the hold.
+        const held = s.addresses
+          .filter((a) => a.status === 'on_hold')
+          .sort((a, b) => a.usableAfter.localeCompare(b.usableAfter))[0];
+        const text = held
+          ? t('wdWaitHold', { when: new Date(held.usableAfter).toLocaleString() })
+          : s.addresses.length > 0
+            ? t('wdWaitEmail')
+            : t('wdNoAddress', { hours: String(s.addressHoldHours) });
+        destNodes.push(el('p', { className: 'notice-box', textContent: text }));
+      }
+      if (s.addresses.length > 0)
+        destNodes.push(el('label', { className: 'setting-row' }, `${t('wdSendTo')} `, select));
+      destNodes.push(
+        el('button', {
+          type: 'button',
+          className: 'link',
+          textContent: t('wdManage'),
+          onclick: () => void this.security.show('addresses'),
+        }),
+      );
+    } else {
+      const address = el('input', {
+        placeholder: t('withdrawAddress'),
+        autocomplete: 'off',
+        spellcheck: false,
+      });
+      const pasteBtn = el('button', {
+        type: 'button',
+        className: 'secondary small',
+        textContent: t('paste'),
+        onclick: async () => {
+          try {
+            address.value = (await navigator.clipboard.readText()).trim();
+            resetConfirm();
+          } catch {
+            msg.textContent = t('pasteFailed');
+          }
+        },
+      });
+      address.oninput = () => resetConfirm();
+      destination = () => address.value.trim();
+      destNodes.push(el('div', { className: 'amount-row' }, address, pasteBtn));
+    }
+    const code =
+      holds && s?.twoFactor
+        ? el('input', {
+            placeholder: t('wdCode'),
+            inputMode: 'numeric',
+            autocomplete: 'one-time-code',
+            maxLength: 8,
+          })
+        : null;
+
     let confirming = false;
     const resetConfirm = (): void => {
       if (!confirming) return;
@@ -665,7 +754,6 @@ export class AccountUi {
       submit.textContent = t('withdrawButton');
     };
     amount.oninput = resetConfirm;
-    address.oninput = resetConfirm;
     /** "12.34" -> 1234n; null when not a positive amount with at most 2 decimals. */
     const toCents = (v: string): bigint | null => {
       const m = /^(\d{1,10})(?:\.(\d{1,2}))?$/.exec(v.trim());
@@ -679,6 +767,7 @@ export class AccountUi {
       type: 'submit',
       className: 'primary',
       textContent: t('withdrawButton'),
+      disabled: blocked,
     });
     const form = el(
       'form',
@@ -686,7 +775,8 @@ export class AccountUi {
       el('h3', { textContent: t('withdrawTitle') }),
       el('div', { className: 'amount-row' }, amount, maxBtn),
       el('div', { className: 'slider-row' }, slider, pct),
-      el('div', { className: 'amount-row' }, address, pasteBtn),
+      ...destNodes,
+      ...(code ? [code] : []),
       submit,
       el('p', { className: 'fee-line', textContent: t('withdrawNote') }),
       msg,
@@ -698,15 +788,12 @@ export class AccountUi {
         msg.textContent = t('wd_invalid_amount');
         return;
       }
-      const to = address.value.trim();
+      const to = destination();
       if (!confirming) {
         // Sending is final: show exactly what will happen, then ask for a second click.
         confirming = true;
         submit.textContent = t('withdrawConfirm');
-        msg.textContent = t('withdrawConfirmMsg', {
-          amount: formatUsd(cents(c)),
-          to: to.length > 12 ? `${to.slice(0, 4)}…${to.slice(-4)}` : to,
-        });
+        msg.textContent = t('withdrawConfirmMsg', { amount: formatUsd(cents(c)), to: short(to) });
         return;
       }
       confirming = false;
@@ -714,16 +801,23 @@ export class AccountUi {
       submit.disabled = true;
       const r = await api<{ error?: string }>('/api/wallet/withdraw', {
         method: 'POST',
-        body: { amountCents: c.toString(), toAddress: to, clientKey },
+        body: {
+          amountCents: c.toString(),
+          toAddress: to,
+          clientKey,
+          ...(code ? { code: code.value.trim() } : {}),
+        },
       });
       submit.disabled = false;
       if (!r.ok) {
         msg.textContent = t(`wd_${r.data.error ?? 'invalid_key'}` as CopyKey);
+        if (code && (r.data.error === 'bad_code' || r.data.error === 'code_required')) code.focus();
         return;
       }
       msg.textContent = t('withdrawQueued');
       clientKey = crypto.randomUUID();
       amount.value = '';
+      if (code) code.value = '';
       await this.refresh();
     };
     const hist =
@@ -1567,9 +1661,24 @@ export class AccountUi {
   }
 
   // --------------------------------------------------------- trust footer
+  /** Fee, fair play and status pages: linked from every lobby footer. */
+  private trustLinks(): HTMLElement {
+    return el(
+      'nav',
+      { className: 'trust-links', ariaLabel: t('pgNavLabel') },
+      el('a', { href: '/fees', textContent: t('pgTrustFee') }),
+      el('a', { href: '/fair-play', textContent: t('pgTrustFair') }),
+      el('a', { href: '/status', textContent: t('pgTrustStatus') }),
+    );
+  }
+
   private async renderFooter(): Promise<void> {
     const footer = document.querySelector('footer');
-    if (!footer || !this.moneyEnabled) return;
+    if (!footer) return;
+    if (!this.moneyEnabled) {
+      footer.prepend(this.trustLinks());
+      return;
+    }
     const trust = await api<{
       company: string;
       address: string;
@@ -1577,10 +1686,14 @@ export class AccountUi {
       cluster: string;
     }>('/api/trust');
     const reserves = await api<{ ratioBps: string | null }>('/api/reserves');
-    if (!trust.ok) return;
+    if (!trust.ok) {
+      footer.prepend(this.trustLinks());
+      return;
+    }
     const ratio =
       reserves.data.ratioBps === null ? 'n/a' : (Number(reserves.data.ratioBps) / 10000).toFixed(2);
     footer.replaceChildren(
+      this.trustLinks(),
       `${trust.data.company}, ${trust.data.address} · `,
       el('button', {
         className: 'link',

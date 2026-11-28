@@ -3,7 +3,12 @@
  * English exists. Copy rule: skill framing; never claim to be regulated,
  * licensed or registered.
  */
+import { pagesEn } from './pages.en.js';
+import { securityEn } from './security.en.js';
+
 export const en = {
+  ...securityEn,
+  ...pagesEn,
   title: 'Snake Arena: skill-based, player versus player',
   tagline: 'Skill-based. Player versus player. No random draw.',
   namePlaceholder: 'Your name',

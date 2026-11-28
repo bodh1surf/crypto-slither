@@ -662,11 +662,6 @@ button.cta:hover {
   }
 }
 
-/* The legal footer belongs to the lobby; in game it would sit under the cash-out button. */
-#menu[hidden] ~ footer {
-  display: none;
-}
-
 /* Top three on the leaderboard: a violet rank chip, and the leader's row outlined. */
 .board-row:nth-of-type(-n + 3) .rank {
   display: grid;
@@ -1540,4 +1535,138 @@ button.cta {
 .death-stats .cashout-amount.practice {
   color: var(--text-muted);
   text-shadow: none;
+}
+
+/* Account security dialog. */
+.security .sec-section {
+  padding: 14px 0 2px;
+  border-top: 1px solid var(--line-soft);
+}
+.security .sec-section:first-of-type {
+  border-top: 0;
+}
+.security h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-strong);
+}
+.security .sec-section p {
+  margin: 0 0 8px;
+}
+.sec-line b {
+  word-break: break-all;
+}
+.chip {
+  display: inline-block;
+  padding: 2px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 999px;
+  color: var(--text-muted);
+  background: var(--bg-2);
+  border: 1px solid var(--line-soft);
+}
+.chip.ok {
+  color: var(--success);
+  background: rgb(var(--success-rgb) / 0.1);
+  border-color: rgb(var(--success-rgb) / 0.35);
+}
+.chip.warn {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  border-color: color-mix(in srgb, var(--warning) 35%, transparent);
+}
+.sec-list {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.sec-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+}
+.sec-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.sec-item code {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.sec-item .muted {
+  flex-basis: 100%;
+  font-size: 12px;
+}
+.notice-box {
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+  border-radius: 10px;
+}
+.recovery-codes {
+  list-style: none;
+  margin: 0;
+  padding: 12px;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px 14px;
+  background: var(--bg-2);
+  border-radius: 10px;
+}
+.recovery-codes code {
+  font-size: 15px;
+  letter-spacing: 0.04em;
+  color: var(--text-strong);
+}
+
+/* Footer: links to the trust pages. */
+.trust-links {
+  display: inline-flex;
+  gap: 12px;
+  margin-right: 14px;
+}
+.trust-links a {
+  color: var(--link);
+  font-weight: 600;
+  text-decoration: none;
+}
+.trust-links a:hover {
+  color: var(--violet);
+  text-decoration: underline;
+}
+
+/*
+ * The legal and trust footer used to be fixed under the lobby (z-index 3), where nobody
+ * could see it. It now ends the lobby's own scroll, clear of the Messages button.
+ */
+.lobby > footer {
+  position: static;
+  max-width: 760px;
+  margin: 28px auto 0;
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
+  color: var(--text-muted);
+}
+.lobby > footer .link {
+  font-size: inherit;
+}
+.lobby {
+  padding-bottom: 84px;
 }

@@ -178,7 +178,14 @@ describe('owner payouts', () => {
 
 describe('mainnet operator guard', () => {
   it('refuses mainnet without a company name and address', () => {
-    const base = { SOLANA_CLUSTER: 'mainnet', FLAG_MAINNET: 'true', PRICE_SOURCE: 'hermes' };
+    const base = {
+      SOLANA_CLUSTER: 'mainnet',
+      FLAG_MAINNET: 'true',
+      PRICE_SOURCE: 'hermes',
+      MAIL_PROVIDER: 'resend',
+      MAIL_API_KEY: 're_test',
+      PUBLIC_BASE_URL: 'https://play.example.com',
+    };
     expect(() => loadConfig(base)).toThrow(/COMPANY_NAME and COMPANY_ADDRESS/);
     expect(() =>
       loadConfig({ ...base, COMPANY_NAME: 'X Ltd', COMPANY_ADDRESS: '1 Street' }),

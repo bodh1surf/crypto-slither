@@ -1,4 +1,7 @@
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
+
+const page = (f: string): string => resolve(import.meta.dirname, f);
 
 export default defineConfig({
   server: {
@@ -13,5 +16,17 @@ export default defineConfig({
       '/ws': { target: 'ws://localhost:8081', ws: true },
     },
   },
-  build: { target: 'es2022', sourcemap: true },
+  build: {
+    target: 'es2022',
+    sourcemap: true,
+    // The game plus the public trust pages. Hosts serve /fees from fees.html (clean URLs).
+    rollupOptions: {
+      input: {
+        main: page('index.html'),
+        fees: page('fees.html'),
+        fairPlay: page('fair-play.html'),
+        status: page('status.html'),
+      },
+    },
+  },
 });

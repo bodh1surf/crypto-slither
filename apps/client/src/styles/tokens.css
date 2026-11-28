@@ -168,6 +168,11 @@
   --gold: #b7860b;
   --info: #0284c7;
   --info-rgb: 2 132 199;
+  /* Darker status colours so text on white meets WCAG AA (4.5:1). */
+  --success: #047857;
+  --success-rgb: 4 120 87;
+  --warning: #b45309;
+  --danger: #be123c;
   --shadow-card: 0 10px 30px rgb(40 30 90 / 0.12);
 }
 
@@ -197,6 +202,10 @@
   --link: #b9a3ff;
   --violet-soft: #a78bfa;
   --gold: #f5c542;
+  --success: #34d399;
+  --success-rgb: 52 211 153;
+  --warning: #ffb547;
+  --danger: #ff4d6a;
   --info: #60a5fa;
   --info-rgb: 96 165 250;
   --shadow-card: 0 16px 48px rgb(0 0 0 / 0.5);

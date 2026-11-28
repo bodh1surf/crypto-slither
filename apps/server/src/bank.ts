@@ -3,6 +3,7 @@
  * keystore, chain, deposits, outbox, custody, and their background loops.
  * Only started when DATABASE_URL is configured.
  */
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { Redis } from 'ioredis';
 import type { FastifyInstance } from 'fastify';
@@ -33,6 +34,9 @@ import { LedgerTreasury, alertUnposted, type Treasury } from './game/treasury.js
 import { L, balanceOf } from './ledger/ledger.js';
 import type { AlertSink } from './alerts.js';
 import { join } from 'node:path';
+import { AccountSecurity } from './auth/security.js';
+import { createMailer, type Mailer } from './mail/mailer.js';
+import { LoopHealth } from './statusApi.js';
 
 export interface Bank {
   db: Db;
@@ -66,7 +70,12 @@ export function parseCookie(header: string | undefined, name: string): string | 
 export async function startBank(
   config: Config,
   log: Logger,
-  overrides: { chain?: Chain; keystore?: KeyStore; googleExchange?: GoogleExchanger } = {},
+  overrides: {
+    chain?: Chain;
+    keystore?: KeyStore;
+    googleExchange?: GoogleExchanger;
+    mailer?: Mailer;
+  } = {},
 ): Promise<Bank> {
   if (!config.DATABASE_URL) throw new Error('DATABASE_URL is required for the money side');
   const db = createDb(config.DATABASE_URL);
@@ -163,8 +172,48 @@ export async function startBank(
       maxPerDay: config.WITHDRAW_MAX_PER_DAY,
       maxCentsPerDay: config.WITHDRAW_MAX_CENTS_PER_DAY,
       requirePlayAfterDeposit: config.WITHDRAW_REQUIRE_PLAY_AFTER_DEPOSIT,
+      securityHolds: config.WITHDRAW_SECURITY_HOLDS,
     },
   });
+  if (!config.WITHDRAW_SECURITY_HOLDS)
+    log.warn(
+      'WITHDRAW_SECURITY_HOLDS=false: withdrawals skip the address book, hold and 2FA checks',
+    );
+
+  // Account safety: email, 2FA and the withdrawal address book.
+  const mailer = overrides.mailer ?? createMailer(config, log);
+  if (config.MAIL_PROVIDER === 'log')
+    log.warn(
+      'MAIL_PROVIDER=log: emails (verification, reset, address links) go to this log, not inboxes',
+    );
+  let totpKey: Buffer;
+  if (config.TOTP_KEY) totpKey = Buffer.from(config.TOTP_KEY, 'hex');
+  else {
+    // Development and tests only (production refuses to boot without TOTP_KEY).
+    totpKey = createHash('sha256').update('snake-arena development totp key').digest();
+    if (config.NODE_ENV === 'development') log.warn('TOTP_KEY not set: using the development key');
+  }
+  const security = new AccountSecurity({
+    db,
+    mailer,
+    log,
+    cfg: {
+      baseUrl: config.PUBLIC_BASE_URL ?? 'http://localhost:5173',
+      addressHoldHours: config.WITHDRAW_ADDRESS_HOLD_HOURS,
+      freezeHours: config.SECURITY_FREEZE_HOURS,
+      totpKey,
+      issuer: 'Snake Arena',
+      maxAddresses: config.WITHDRAW_MAX_ADDRESSES,
+    },
+    isValidAddress: isValidDestination,
+    isOwnAddress: async (a) => {
+      if (a === hot.publicKey.toBase58()) return true;
+      const r = await db.query('SELECT 1 FROM deposit_addresses WHERE address = $1', [a]);
+      return (r.rowCount ?? 0) > 0;
+    },
+  });
+  const loops = new LoopHealth();
+  const startedAt = Date.now();
   const outbox = new ChainOutbox({
     db,
     chain,
@@ -263,11 +312,16 @@ export async function startBank(
       () =>
         void deposits
           .processPending()
+          .then(() => loops.mark('deposits'))
           .catch((e: unknown) => log.error({ err: e }, 'deposits loop')),
       3000,
     ),
     setInterval(
-      () => void outbox.process().catch((e: unknown) => log.error({ err: e }, 'outbox loop')),
+      () =>
+        void outbox
+          .process()
+          .then(() => loops.mark('outbox'))
+          .catch((e: unknown) => log.error({ err: e }, 'outbox loop')),
       3000,
     ),
     setInterval(
@@ -295,6 +349,8 @@ export async function startBank(
         withdrawals,
         leaderboard,
         log,
+        security,
+        status: { price, loops, startedAt },
         ...(google ? { google } : {}),
       }),
     resolveAccount: async (cookieHeader) => {

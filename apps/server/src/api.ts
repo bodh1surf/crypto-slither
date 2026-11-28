@@ -57,6 +57,9 @@ import { randomBytes } from 'node:crypto';
 import { accountProgress, setLeaderboardVisibility, type Leaderboard } from './auth/progress.js';
 import type { Logger } from './logger.js';
 import { DEFAULT_SKIN, SKINS } from '@arena/shared';
+import type { AccountSecurity } from './auth/security.js';
+import { registerSecurityApi, startTwoFactor } from './securityApi.js';
+import { registerStatusApi, type StatusDeps } from './statusApi.js';
 
 export const SESSION_COOKIE = 'sid';
 
@@ -69,6 +72,8 @@ export interface ApiDeps {
   withdrawals: WithdrawalService;
   leaderboard: Leaderboard;
   log: Logger;
+  security: AccountSecurity;
+  status: Omit<StatusDeps, 'db'>;
   /** Present only when Google sign-in is fully configured. */
   google?: { cfg: GoogleConfig; exchange: GoogleExchanger };
   limiters: {
@@ -88,6 +93,8 @@ declare module 'fastify' {
     isOnline?: (accountId: bigint) => boolean;
     /** Set by buildApp: push a control message to an account's live game connection. */
     notify?: (accountId: bigint, m: ServerControl) => void;
+    /** Set by buildApp: live game numbers for the status page. */
+    gameStats?: () => Record<string, number>;
   }
 }
 
@@ -141,6 +148,15 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
     });
   };
 
+  const newSession = (req: FastifyRequest, accountId: bigint): Promise<string> =>
+    createSession(
+      db,
+      accountId,
+      req.ip,
+      config.SESSION_TTL_DAYS,
+      req.headers['user-agent'] ?? null,
+    );
+
   const authError = (reply: FastifyReply, err: unknown): FastifyReply => {
     if (err instanceof AuthError)
       return reply.code(400).send({ error: err.code, message: err.message });
@@ -188,7 +204,9 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
         ip: req.ip,
         userAgent: req.headers['user-agent'] ?? null,
       });
-      setSession(reply, await createSession(db, id, req.ip, config.SESSION_TTL_DAYS));
+      setSession(reply, await newSession(req, id));
+      // A link to confirm the email (needed before withdrawing). Never blocks signup.
+      void d.security.sendVerification(id).catch(() => undefined);
       return { ok: true };
     } catch (err) {
       return authError(reply, err);
@@ -201,7 +219,11 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
     const b = (req.body ?? {}) as Record<string, unknown>;
     try {
       const id = await login(db, str(b['email']), str(b['password'], 200));
-      setSession(reply, await createSession(db, id, req.ip, config.SESSION_TTL_DAYS));
+      if (await d.security.twoFactorEnabled(id)) {
+        await startTwoFactor(reply, d.security, id, secure);
+        return { needs2fa: true };
+      }
+      setSession(reply, await newSession(req, id));
       return { ok: true };
     } catch (err) {
       return authError(reply, err);
@@ -218,13 +240,19 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
   app.get('/api/me', async (req, reply) => {
     const acc = requireAccount(req, reply);
     if (!acc) return reply;
-    const [balance, accepted] = await Promise.all([
+    const [balance, accepted, safety] = await Promise.all([
       playerBalanceCents(db, acc.accountId),
       acceptedTermsVersion(db, acc.accountId),
+      db.query<{ verified: boolean; tfa: boolean }>(
+        'SELECT email_verified_at IS NOT NULL AS verified, totp_enabled_at IS NOT NULL AS tfa FROM accounts WHERE id = $1',
+        [acc.accountId.toString()],
+      ),
     ]);
     const prog = await accountProgress(db, acc.accountId);
     return {
       ...prog,
+      emailVerified: safety.rows[0]?.verified === true,
+      twoFactor: safety.rows[0]?.tfa === true,
       accountId: acc.accountId.toString(),
       displayName: acc.displayName,
       balanceCents: balance.toString(),
@@ -287,12 +315,28 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
     const amount = str(b['amountCents'], 15);
     if (!/^[1-9][0-9]{0,12}$/.test(amount))
       return reply.code(400).send({ error: 'invalid_amount' });
+    const clientKey = str(b['clientKey'], 64);
+    // Two-factor: with 2FA on, every withdrawal needs a fresh code; without it, large ones are
+    // refused. A retry of a withdrawal already made (same client key) is answered as before.
+    if (
+      config.WITHDRAW_SECURITY_HOLDS &&
+      !(await d.withdrawals.existing(acc.accountId, clientKey))
+    ) {
+      if (await d.security.twoFactorEnabled(acc.accountId)) {
+        const code = str(b['code'], 20);
+        if (!code) return reply.code(400).send({ error: 'code_required' });
+        if (!(await d.security.checkTotp(acc.accountId, code)))
+          return reply.code(400).send({ error: 'bad_code' });
+      } else if (BigInt(amount) > config.WITHDRAW_2FA_ABOVE_CENTS) {
+        return reply.code(400).send({ error: 'two_factor_required' });
+      }
+    }
     const res = await d.withdrawals.request(
       acc.accountId,
       {
         amountCents: BigInt(amount),
         toAddress: str(b['toAddress'], 60),
-        clientKey: str(b['clientKey'], 64),
+        clientKey,
       },
       req.ip,
     );
@@ -500,7 +544,11 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
       try {
         const existing = await findGoogleAccount(db, ident.sub, ident.email);
         if (existing !== null) {
-          setSession(reply, await createSession(db, existing, req.ip, config.SESSION_TTL_DAYS));
+          if (await d.security.twoFactorEnabled(existing)) {
+            await startTwoFactor(reply, d.security, existing, secure);
+            return reply.redirect('/?auth=2fa');
+          }
+          setSession(reply, await newSession(req, existing));
           return reply.redirect('/');
         }
       } catch (err) {
@@ -538,7 +586,7 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
           userAgent: req.headers['user-agent'] ?? null,
         });
         void reply.clearCookie('g_pending', { path: '/api/auth/google' });
-        setSession(reply, await createSession(db, id, req.ip, config.SESSION_TTL_DAYS));
+        setSession(reply, await newSession(req, id));
         return { ok: true };
       } catch (err) {
         return authError(reply, err);
@@ -626,6 +674,19 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
     await d.deposits.enqueueSignatures(sigs);
     return { queued: sigs.length };
   });
+
+  // ------------------------------------------- account safety and status
+  registerSecurityApi(app, {
+    config,
+    db,
+    security: d.security,
+    limiter: d.limiters.auth,
+    secure,
+    sessionCookie: SESSION_COOKIE,
+    setSession,
+    requireAccount,
+  });
+  registerStatusApi(app, { db, ...d.status });
 
   // --------------------------------------------------- public trust surface
   app.get('/api/reserves', async () => d.custody.reserves());

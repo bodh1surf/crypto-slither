@@ -670,6 +670,7 @@ void fetch('/api/terms', { credentials: 'same-origin' })
     await account.refresh();
     dms.refresh();
     await account.maybeCompleteGoogle();
+    await account.handleLinks();
     window.setInterval(() => void account.refresh().then(() => dms?.refresh()), 15_000);
   });
 

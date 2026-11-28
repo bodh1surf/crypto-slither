@@ -84,6 +84,7 @@ export async function buildApp(deps: AppDeps): Promise<App> {
   fastify.decorate('notify', (accountId: bigint, m: ServerControl) =>
     sessions.notify(`acct:${accountId.toString()}`, m),
   );
+  fastify.decorate('gameStats', () => game.stats());
   fastify.decorate('isOnline', (accountId: bigint) =>
     sessions.isConnected(`acct:${accountId.toString()}`),
   );
