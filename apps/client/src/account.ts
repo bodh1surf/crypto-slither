@@ -95,6 +95,7 @@ export class AccountUi {
     });
     window.addEventListener('keydown', (e) => this.trapKeys(e));
     void this.renderFooter();
+    if (moneyEnabled) this.startGlobalWinnings();
   }
 
   async refresh(): Promise<void> {
@@ -261,6 +262,45 @@ export class AccountUi {
         el('p', { className: 'muted', textContent: t('settingsLocal') }),
       ),
     );
+  }
+
+  /** "Total paid to players" under the lobby grid: polled every 30 s, counts up on change. */
+  private startGlobalWinnings(): void {
+    const box = document.getElementById('globalWinnings');
+    if (!box) return;
+    const amount = el('span', { className: 'amount' });
+    box.replaceChildren(
+      el('span', { className: 'label', textContent: t('globalWinnings') }),
+      amount,
+    );
+    let shown = 0n;
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const load = async (): Promise<void> => {
+      const r = await api<{ playerWinningsCents: string }>('/api/stats/global');
+      if (!r.ok) return;
+      const target = BigInt(r.data.playerWinningsCents);
+      if (target === 0n) return; // nothing paid out yet: show nothing rather than $0.00
+      box.hidden = false;
+      if (still || target <= shown) {
+        shown = target;
+        amount.textContent = formatUsd(cents(target));
+        return;
+      }
+      // Count up over 0.8 s (display only; integer cents throughout).
+      const from = shown;
+      const start = performance.now();
+      const tick = (now: number): void => {
+        const k = Math.min(1, (now - start) / 800);
+        const eased = 1 - (1 - k) ** 3;
+        const v = from + ((target - from) * BigInt(Math.round(eased * 1000))) / 1000n;
+        amount.textContent = formatUsd(cents(v));
+        if (k < 1) requestAnimationFrame(tick);
+      };
+      shown = target;
+      requestAnimationFrame(tick);
+    };
+    void load();
+    window.setInterval(() => void load(), 30_000);
   }
 
   private opener: HTMLElement | null = null;

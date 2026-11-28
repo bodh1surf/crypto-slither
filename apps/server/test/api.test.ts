@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
@@ -6,7 +6,8 @@ import { LAMPORTS_PER_SOL, PROTOCOL_VERSION, type ServerControl } from '@arena/s
 import { startBank, type Bank } from '../src/bank.js';
 import { loadConfig } from '../src/config.js';
 import { publishTerms, loadTerms } from '../src/auth/terms.js';
-import type { Db } from '../src/db/db.js';
+import { tx, type Db } from '../src/db/db.js';
+import { L, postEntry } from '../src/ledger/ledger.js';
 import { Arena } from '../src/game/arena.js';
 import { SessionManager } from '../src/net/sessions.js';
 import { buildApp, type App } from '../src/server.js';
@@ -253,6 +254,32 @@ describe('wallet', () => {
     expect(BigInt(r.ratioBps)).toBeGreaterThanOrEqual(10000n);
     const t = (await app.fastify.inject({ url: '/api/trust' })).json();
     expect(t).toMatchObject({ company: 'Test Co Ltd', address: '1 Test Street', termsVersion: 1 });
+  });
+});
+
+describe('global stats', () => {
+  it('reports the total paid out to players: net cash-outs only, after the fee', async () => {
+    const post = (kind: string, memo: Record<string, string>) =>
+      tx(db, (t) =>
+        postEntry(t, {
+          kind,
+          correlationId: randomUUID(),
+          memo,
+          postings: [
+            { code: L.fxUsd, currency: 'USD', amount: 1n },
+            { code: L.rake, currency: 'USD', amount: -1n },
+          ],
+        }),
+      );
+    await post('cashout', { net: '450', gross: '500', rake: '50' });
+    await post('cashout', { net: '1200', gross: '1400', rake: '200' });
+    await post('fault_refund', { amount: '999' }); // a refund is not winnings
+    const r = (await app.fastify.inject({ url: '/api/stats/global' })).json() as {
+      playerWinningsCents: string;
+      players: number;
+    };
+    expect(r.playerWinningsCents).toBe('1650');
+    expect(typeof r.players).toBe('number');
   });
 });
 

@@ -283,6 +283,25 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
   app.get('/api/auth/providers', async () => ({ google: d.google !== undefined }));
   app.get('/api/lobby', async () => ({ discordUrl: config.DISCORD_URL ?? null }));
 
+  // Total paid out to players (net cash-outs, after the fee), all time. Public, cached 30 s.
+  let globalStats: { at: number; body: { playerWinningsCents: string; players: number } } | null =
+    null;
+  app.get('/api/stats/global', async () => {
+    if (globalStats && Date.now() - globalStats.at < 30_000) return globalStats.body;
+    const r = await db.query<{ net: bigint; players: bigint }>(
+      `SELECT
+         (SELECT COALESCE(sum((memo->>'net')::NUMERIC), 0) FROM journal_entries WHERE kind = 'cashout')::NUMERIC(30,0) AS net,
+         (SELECT count(*) FROM accounts WHERE status = 'active')::INT8 AS players`,
+    );
+    const row = r.rows[0];
+    const body = {
+      playerWinningsCents: (row?.net ?? 0n).toString(),
+      players: Number(row?.players ?? 0n),
+    };
+    globalStats = { at: Date.now(), body };
+    return body;
+  });
+
   if (d.google) {
     const g = d.google;
     const short = {

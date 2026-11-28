@@ -156,7 +156,7 @@
   white-space: nowrap;
 }
 .board-row .amt {
-  color: var(--violet);
+  color: var(--gold);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -337,9 +337,17 @@ button.outline[hidden] {
   background: var(--bg-inset);
 }
 #lobbyExtras {
+  position: fixed !important;
+  right: 20px;
+  bottom: 30px;
   display: flex;
-  justify-content: center;
-  margin-top: 22px;
+  gap: 8px;
+}
+#lobbyExtras a.button.discord {
+  margin: 0;
+  padding: 9px 16px;
+  border-radius: 999px;
+  font-size: 14px;
 }
 @media (max-height: 520px) {
   .lobby {
@@ -527,9 +535,6 @@ button.outline[hidden] {
 .board-row:hover {
   border-color: var(--line-strong);
 }
-.board-row:nth-child(2) .rank {
-  color: var(--gold);
-}
 .wordmark {
   background: linear-gradient(180deg, var(--text-strong), var(--text));
   -webkit-background-clip: text;
@@ -660,4 +665,50 @@ button.cta:hover {
 /* The legal footer belongs to the lobby; in game it would sit under the cash-out button. */
 #menu[hidden] ~ footer {
   display: none;
+}
+
+/* Top three on the leaderboard: a violet rank chip, and the leader's row outlined. */
+.board-row:nth-of-type(-n + 3) .rank {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: var(--bg-3);
+  color: var(--violet-soft);
+  font-weight: 800;
+  font-size: 12px;
+}
+.board-row:nth-of-type(1) {
+  border-color: rgb(var(--violet-rgb) / 0.55);
+}
+.board-row:nth-of-type(1) .rank {
+  background: var(--violet);
+  color: var(--on-violet);
+}
+/* Total paid out to players, under the grid. */
+.global-winnings {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 14px;
+  margin: 26px 0 0;
+}
+.global-winnings[hidden] {
+  display: none;
+}
+.global-winnings .label {
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.global-winnings .amount {
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 800;
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
 }

@@ -173,6 +173,7 @@ export const en = {
   appearance: 'Appearance',
   welcome: 'Welcome,',
   howItWorks: 'How it works',
+  globalWinnings: 'Total paid to players',
   step1Title: 'Pick a stake and play',
   step1Body: 'Your stake becomes the gold your snake carries.',
   step2Title: 'Outplay other snakes',

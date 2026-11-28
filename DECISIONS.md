@@ -393,3 +393,9 @@ The owner chose purple and asked for a complete UI upgrade. They also asked to c
   - checkboxes sit next to their labels in every dialog
   - there's a visible focus ring
   - the legal footer is hidden in game (it sat under the cash-out button)
+- **Phase 2, lobby completion:**
+  - **Total paid to players:** `GET /api/stats/global` returns the sum of net cash-outs (after the fee) from the ledger journal, plus the active player count. It's public and cached for 30 s.
+    - The lobby shows it under the grid and counts up on change (no animation under reduced motion).
+    - It stays hidden while nothing has been paid out, rather than showing $0.00.
+  - **Leaderboard:** amounts are gold (money); the top three get violet rank chips and the leader's row is outlined.
+  - **Discord:** the pill sits in the bottom-right corner.
