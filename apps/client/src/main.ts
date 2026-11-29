@@ -84,18 +84,31 @@ onSettings((s) => renderer.setQuality(s.quality));
 const desktop = new DesktopInput(canvas);
 const touchMode = useTouch();
 const touch = touchMode ? new TouchInput(canvas, t('boost')) : null;
+/** Development clip recorder (?capture): it may take over steering and zoom. */
+const devSteer: { angle: number | null; zoom: number | null; boost: boolean | null } = {
+  angle: null,
+  zoom: null,
+  boost: null,
+};
 /** Steering source: the floating joystick on touch devices, the cursor otherwise. */
 const input = {
   get angle(): number {
-    return touch ? touch.angle : desktop.angle;
+    return devSteer.angle ?? (touch ? touch.angle : desktop.angle);
   },
   get boost(): boolean {
-    return touch ? touch.boost : desktop.boost;
+    return devSteer.boost ?? (touch ? touch.boost : desktop.boost);
   },
   get zoom(): number {
-    return touch ? touch.zoom : desktop.zoom;
+    return devSteer.zoom ?? (touch ? touch.zoom : desktop.zoom);
   },
 };
+if (import.meta.env.DEV && params.has('capture')) {
+  // A hidden browser tab pauses animation frames; the recorder needs a steady 30 fps.
+  window.requestAnimationFrame = (cb) => window.setTimeout(() => cb(performance.now()), 33);
+  void import('./dev/capture.js').then((m) =>
+    m.startCapture({ params, canvas, renderer, steer: devSteer, view: devView }),
+  );
+}
 document.body.classList.toggle('touch', touchMode);
 $('controls').textContent = touchMode ? t('controlsTouchTip') : t('controlsDesktop');
 const minimap = new Minimap(touchMode);
@@ -364,6 +377,22 @@ function handleSnapshot(s: Snapshot, at: number): void {
       if (d >= 0) divSamples.push(d);
     }
   }
+}
+
+/** What the development autopilot sees (only used by ?capture). */
+function devView(): import('./dev/autopilot.js').DevView {
+  const st = predictor.state;
+  return {
+    alive: selfId !== 0 && st !== null && st !== undefined,
+    x: camX,
+    y: camY,
+    heading: st?.angle ?? 0,
+    mass: st?.mass ?? 0,
+    wallRadius: interp.latest?.wallRadius ?? 0,
+    pellets: lastPellets,
+    orbs: lastOrbs,
+    others: interp.latest?.snakes.filter((s) => s.id !== selfId) ?? [],
+  };
 }
 
 /** Fixed 20 Hz client tick: sample input, send intent, predict. */

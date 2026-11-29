@@ -71,6 +71,13 @@ export class Renderer {
   private readonly fx = new Rng(0x5eed);
   private vignette: CanvasGradient | null = null;
   private floaters: Floater[] = [];
+  /**
+   * Dollar values above snakes and floating "+$" amounts. Always on in the game; the
+   * dev clip recorder turns them off so marketing footage shows no money (TikTok rules).
+   */
+  showValues = true;
+  /** Overrides the name shown on your own snake (the clip recorder uses "you"). */
+  selfName: string | null = null;
   private shakeAmp = 0;
   private readonly calm = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -119,6 +126,7 @@ export class Renderer {
 
   /** "+$0.12" rising above a world point (shown in both qualities: it is information). */
   floatText(x: number, y: number, text: string, color: string): void {
+    if (!this.showValues) return;
     this.floaters.push({ x, y, text, color, life: 0 });
     if (this.floaters.length > 12) this.floaters.shift();
   }
@@ -526,13 +534,16 @@ export class Renderer {
     }
 
     if (!labels) return;
-    // Gross carried value above the snake, visible to everyone in view.
-    ctx.font = 'bold 18px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = THEME.gold;
-    ctx.fillText(formatUsd(cents(sn.valueCents)), hx, hy - r - 26);
+    if (this.showValues) {
+      // Gross carried value above the snake, visible to everyone in view.
+      ctx.font = 'bold 18px system-ui, sans-serif';
+      ctx.fillStyle = THEME.gold;
+      ctx.fillText(formatUsd(cents(sn.valueCents)), hx, hy - r - 26);
+    }
     ctx.font = '13px system-ui, sans-serif';
     ctx.fillStyle = THEME.text;
-    ctx.fillText(s.names.get(sn.id) ?? '', hx, hy - r - 10);
+    const name = sn.id === s.selfId && this.selfName !== null ? this.selfName : s.names.get(sn.id);
+    ctx.fillText(name ?? '', hx, hy - r - 10);
   }
 }

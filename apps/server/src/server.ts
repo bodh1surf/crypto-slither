@@ -65,6 +65,18 @@ export async function buildApp(deps: AppDeps): Promise<App> {
   });
   await fastify.register(websocket, { options: { maxPayload: 1024 } });
 
+  // Security headers on every response. The server only returns JSON and redirects (the
+  // client is a static site with its own headers, see apps/client/public/_headers), so the
+  // content policy can forbid everything.
+  const hsts = config.NODE_ENV === 'production';
+  fastify.addHook('onSend', async (_req, reply) => {
+    reply.header('x-content-type-options', 'nosniff');
+    reply.header('referrer-policy', 'no-referrer');
+    reply.header('x-frame-options', 'DENY');
+    reply.header('content-security-policy', "default-src 'none'; frame-ancestors 'none'");
+    if (hsts) reply.header('strict-transport-security', 'max-age=31536000; includeSubDomains');
+  });
+
   fastify.addHook('onSend', async (req, reply) => {
     const origin = req.headers.origin;
     if (origin && (origins.length === 0 || origins.includes(origin))) {

@@ -1,0 +1,10 @@
+# Security headers for the static site (Cloudflare Pages and Netlify read this file).
+# On another host, set the same headers there (docs/DEPLOY_HEADERS.md has an nginx example).
+# connect-src allows wss: because the game socket can be on its own host or port.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains

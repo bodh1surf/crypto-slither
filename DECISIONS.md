@@ -591,3 +591,31 @@ The owner chose unique display names, so a name now identifies exactly one playe
   - use a sending-only key restricted to the domain
 - **Plan:** the Free plan stops at 100 emails a day (and 3,000 a month), which a launch day can exceed. Move to Pro ($20 a month, 50,000 emails, no daily limit) before launch.
 - **Not built (ask first):** bounce and complaint webhooks (`email.bounced`, `email.complained`).
+
+## TikTok: free practice mode only, and our first three videos (2026-11-29)
+
+- **The rules (researched 29 Nov 2026 from TikTok's own policy pages):** TikTok treats a real-money skill game as gambling-like "rewarded gaming". Our deposits are in SOL, so crypto rules apply too, and paid creator posts for it count as restricted "real money games" content.
+  - **Normal posts that show or promote gambling** are 18+ only and kept off the For You feed. Links or codes to it can get videos removed.
+  - **Paid ads** need TikTok sales-rep permission, certification and licences, in about 20 markets only.
+- **Decision: TikTok shows the free practice game only.**
+  - On screen: no money, SOL, wallet, cash-out or fee, and "Practice mode vs bots" whenever the snakes are bots.
+  - Disclosure is turned on, and only adults appear on camera.
+  - No link in bio for now, no codes or giveaways, and no paid ads until a lawyer and a TikTok rep have answered the open questions in `docs/marketing/TIKTOK_PLAYBOOK.md`.
+- **Coin-free mascot for social:** the brand mark's gold "S" coin is money imagery, so social videos use a variant where the snake coils around a glowing teal food pellet (`docs/brand/mascot-mark-nocoin.png`).
+- **Development-only clip recorder** (`?capture=SECONDS`, `apps/client/src/dev/`):
+  - **What it does:** starts practice, steers with a simple autopilot (or not, with `pilot=0`), and records the arena canvas as H.264 MP4 through MediaRecorder. It also saves a 250 ms timeline (alive, size, nearby snakes, boosting) to find the action.
+  - **What it hides:** the renderer's new `showValues` switch hides dollar labels and the floating "+$" amounts, and our snake is labelled "you".
+  - **Where clips go:** a Vite dev-server middleware saves uploads to `data/captures/`. It accepts uploads from this machine only, up to 400 MB.
+  - **Production builds:** none of this ships. It's behind `import.meta.env.DEV`, and the plugin applies to `serve` only.
+- **Editing pipeline** (`tools/marketing/`): Pillow draws the overlays in the game's own fonts, numpy synthesises our own music and sounds (no licensed tracks), and Blender's sequencer assembles and encodes 1080x1920 H.264/AAC.
+  - **Real speed:** clips recorded below 30 fps (the browser drops frames when the machine is busy) are retimed so gameplay always plays at real speed.
+  - **Output:** the three videos are in `docs/marketing/videos/`.
+
+## Security headers (2026-11-29)
+
+- **API server:** every response now carries `nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. It only serves JSON and redirects, so nothing needs to load from it. HSTS is sent in production. Tested.
+- **Static site:** headers live in `apps/client/public/_headers` (Cloudflare Pages and Netlify read it).
+  - The content policy: scripts and fonts from our own origin only, `'unsafe-inline'` for styles only, `connect-src 'self' wss:` for the API and game socket, and no framing.
+  - Also set: nosniff, `strict-origin-when-cross-origin`, a Permissions-Policy turning off camera, microphone, location and payment, and HSTS.
+  - `vite preview` serves the build with the same headers. The game, sign-in, socket and `/fees` were checked under the policy with no violations.
+- **Other hosts** (such as nginx) are covered in `docs/DEPLOY_HEADERS.md`.
