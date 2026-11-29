@@ -1670,3 +1670,17 @@ button.cta {
 .lobby {
   padding-bottom: 84px;
 }
+
+/* Your own row on the leaderboard. */
+.board tr.me td,
+.board-row.me {
+  background: rgb(var(--violet-rgb) / 0.1);
+}
+.board-row.me {
+  border-radius: 8px;
+}
+/* The reconnect notice: text, then a small "Retry now" button. */
+#notice button {
+  margin: 0 0 0 8px;
+  padding: 4px 10px;
+}

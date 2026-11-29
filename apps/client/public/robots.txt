@@ -1,0 +1,5 @@
+# The game and its public pages may be crawled; the API may not.
+User-agent: *
+Allow: /
+Disallow: /api/
+# Add once the domain is known:  Sitemap: https://<domain>/sitemap.xml

@@ -83,11 +83,26 @@ export function formatSol(v: Lamports): string {
   return `${neg ? '-' : ''}${whole.toString()}${frac ? `.${frac}` : ''} SOL`;
 }
 
-/** "$1.23" style. Display only. */
+/** "$1,234.56" style. Display only. */
 export function formatUsd(v: UsdCents): string {
   const neg = v < 0n;
   const a = neg ? -v : v;
-  const dollars = a / 100n;
+  const dollars = (a / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   const c = (a % 100n).toString().padStart(2, '0');
-  return `${neg ? '-' : ''}$${dollars.toString()}.${c}`;
+  return `${neg ? '-' : ''}$${dollars}.${c}`;
+}
+
+/**
+ * SOL for people: at most `decimals` places, rounded down (display only), "<0.0001 SOL" for
+ * dust, "0 SOL" for nothing. formatSol keeps every lamport for receipts and logs.
+ */
+export function formatSolShort(v: Lamports, decimals = 4): string {
+  const places = Math.max(1, Math.min(9, Math.trunc(decimals) || 1));
+  const neg = v < 0n;
+  const a = neg ? -v : v;
+  if (a === 0n) return '0 SOL';
+  const unit = LAMPORTS_PER_SOL / 10n ** BigInt(places);
+  const shown = (a / unit) * unit;
+  if (shown === 0n) return `${neg ? '-' : ''}<0.${'0'.repeat(places - 1)}1 SOL`;
+  return formatSol(lamports(neg ? -shown : shown));
 }

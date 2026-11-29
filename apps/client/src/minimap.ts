@@ -31,9 +31,12 @@ export class Minimap {
     this.toggle.className = 'minimap-toggle';
     this.toggle.textContent = '◎';
     this.toggle.setAttribute('aria-label', t('minimapToggle'));
-    this.collapsed = touch; // on mobile it starts collapsed
+    // Remembered per browser; the first time, it starts collapsed on mobile.
+    const saved = localStorage.getItem('minimapCollapsed');
+    this.collapsed = saved === null ? touch : saved === '1';
     this.toggle.addEventListener('click', () => {
       this.collapsed = !this.collapsed;
+      localStorage.setItem('minimapCollapsed', this.collapsed ? '1' : '0');
       this.apply();
     });
     document.body.append(this.canvas, this.toggle);

@@ -4,6 +4,7 @@ import {
   cents,
   formatUsd,
   BodyTracker,
+  Rng,
   type OrbView,
   type PelletView,
   type ServerControl,
@@ -58,7 +59,7 @@ const nameInput = $<HTMLInputElement>('name');
 const playBtn = $<HTMLButtonElement>('play');
 const againBtn = $<HTMLButtonElement>('again');
 
-document.title = t('title');
+setTitle(t('titleLobby'));
 $('practiceBanner').textContent = t('practiceBanner');
 $('landscape').textContent = t('landscape');
 $('depositCta').textContent = t('depositCta');
@@ -145,9 +146,53 @@ let camX = 0;
 let camY = 0;
 let kicked = false;
 
-function showNotice(text: string | null): void {
-  notice.textContent = text ?? '';
+function showNotice(text: string | null, retry?: () => void): void {
+  notice.replaceChildren(text ?? '');
   notice.hidden = text === null;
+  if (retry) {
+    // A real button, so a keyboard or screen reader can retry too.
+    const b = document.createElement('button');
+    b.className = 'secondary small';
+    b.textContent = t('retryNow');
+    b.onclick = retry;
+    notice.append(' ', b);
+  }
+}
+
+/** The tab title follows what you are doing (the dev clip recorder uses the title itself). */
+function setTitle(text: string): void {
+  if (!new URLSearchParams(location.search).has('capture')) document.title = text;
+}
+
+// Reconnect with backoff (about 1.5 s, 3 s, 5 s, then every 10 s) and a visible countdown.
+// Each wait is jittered by up to 25% so players dropped by one restart don't retry in waves.
+const RETRY_STEPS_MS = [1500, 3000, 5000, 10_000];
+const jitter = new Rng(Math.floor(performance.now() * 1000) >>> 0);
+let retries = 0;
+let retryTimer: number | null = null;
+/** Set when we close the socket on purpose (sign-in or sign-out): reconnect at once, quietly. */
+let quietReconnect = false;
+function retryNow(): void {
+  if (retryTimer !== null) window.clearInterval(retryTimer);
+  retryTimer = null;
+  showNotice(t('reconnecting'));
+  connect();
+}
+function scheduleReconnect(): void {
+  if (retryTimer !== null) window.clearInterval(retryTimer);
+  const step = RETRY_STEPS_MS[Math.min(retries, RETRY_STEPS_MS.length - 1)] ?? 10_000;
+  const wait = step * jitter.range(0.75, 1.25);
+  retries++;
+  const at = performance.now() + wait;
+  let shown = -1;
+  const tick = (): void => {
+    const left = Math.ceil((at - performance.now()) / 1000);
+    if (left <= 0) return retryNow();
+    if (left !== shown) showNotice(t('reconnectIn', { s: String(left) }), retryNow);
+    shown = left;
+  };
+  tick();
+  retryTimer = window.setInterval(tick, 250);
 }
 
 const net = new Net(
@@ -156,8 +201,12 @@ const net = new Net(
     onOpen: () => showNotice(null),
     onClose: () => {
       if (kicked) return;
-      showNotice(t('disconnected'));
-      window.setTimeout(connect, 1500);
+      if (quietReconnect) {
+        quietReconnect = false;
+        retryNow();
+        return;
+      }
+      scheduleReconnect();
     },
     onControl: (m: ServerControl) => handleControl(m),
     onSnapshot: (s, at) => handleSnapshot(s, at),
@@ -186,11 +235,19 @@ function handleControl(m: ServerControl): void {
   cashoutUi.handle(m);
   switch (m.t) {
     case 'welcome':
+      retries = 0; // a real session, not just an open socket: the backoff starts over
       refreshFlags();
       if (m.token) sessionStorage.setItem('token', m.token);
       else sessionStorage.removeItem('token');
       break;
     case 'spawned':
+      setTitle(
+        inPractice
+          ? t('titlePractice')
+          : t('titleGame', {
+              stake: (TIER_BUTTONS.find((x) => x.id === currentTier) ?? TIER_BUTTONS[0]).label,
+            }),
+      );
       killReplay.stop();
       killReplay.clear();
       endSpectate();
@@ -229,6 +286,7 @@ function handleControl(m: ServerControl): void {
       }
       break;
     case 'spectating':
+      if (menu.hidden) setTitle(t('titleWatching'));
       spectateId = m.snakeId;
       $('spectateText').textContent =
         m.snakeId !== 0 ? t('spectating', { name: m.name ?? '' }) : t('spectatingNobody');
@@ -561,6 +619,7 @@ $<HTMLButtonElement>('spectate').addEventListener('click', () => {
 $<HTMLButtonElement>('spectateAgain').textContent = t('playAgain');
 $<HTMLButtonElement>('toLobby').textContent = t('toLobby');
 $<HTMLButtonElement>('toLobby').addEventListener('click', () => {
+  setTitle(t('titleLobby'));
   death.hidden = true;
   endSpectate();
   if (inPractice) net.control({ t: 'leavePractice' });
@@ -633,7 +692,7 @@ function renderPracticeLevel(): void {
   const row = document.createElement('div');
   row.className = 'level-row';
   row.setAttribute('role', 'radiogroup');
-  row.setAttribute('aria-label', t('practiceButton'));
+  row.setAttribute('aria-label', t('practiceLevelLabel'));
   for (const [id, label] of LEVELS) {
     const b = document.createElement('button');
     b.textContent = t(label);
@@ -692,6 +751,7 @@ void fetch('/api/terms', { credentials: 'same-origin' })
     $('depositCta').addEventListener('click', () => account.openDeposit());
     // Reconnect the game socket so the server sees the new identity (the socket auto-reconnects on close).
     account.onIdentityChange = () => {
+      quietReconnect = true;
       net.close();
       void account.refresh().then(() => dms?.refresh());
     };

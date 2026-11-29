@@ -7,6 +7,7 @@ import {
   cents,
   centsToLamportsFloor,
   formatSol,
+  formatSolShort,
   formatUsd,
   lamports,
   levelOf,
@@ -861,7 +862,7 @@ export class AccountUi {
       table.append(
         el(
           'tr',
-          {},
+          { className: row.name === this.me?.displayName ? 'me' : '' },
           el('td', { className: 'rank', textContent: String(row.rank) }),
           el(
             'td',
@@ -946,18 +947,21 @@ export class AccountUi {
         'h2',
         { className: 'card-title' },
         el('span', { className: 'ct' }, icon('trophy'), t('leaderboard')),
-        el('span', {
-          className: 'chip',
-          textContent:
-            players === 1 ? t('playerOne') : t('players', { n: players.toLocaleString() }),
-        }),
+        ...(players >= 100
+          ? [
+              el('span', {
+                className: 'chip',
+                textContent: t('players', { n: players.toLocaleString('en') }),
+              }),
+            ]
+          : []),
       ),
       ...(rows.length === 0
         ? [el('p', { className: 'empty', textContent: t('noWinners') })]
         : rows.map((row) =>
             el(
               'div',
-              { className: 'board-row' },
+              { className: row.name === me?.displayName ? 'board-row me' : 'board-row' },
               el('span', { className: 'rank', textContent: String(row.rank) }),
               el('button', {
                 className: 'who link',
@@ -1286,7 +1290,12 @@ export class AccountUi {
       ),
       el('p', {
         className: 'muted',
-        textContent: t('memberSince', { date: new Date(p.memberSince).toLocaleDateString() }),
+        textContent: t('memberSince', {
+          date: new Date(p.memberSince).toLocaleDateString('en', {
+            month: 'long',
+            year: 'numeric',
+          }),
+        }),
       }),
       el(
         'div',
@@ -1379,7 +1388,7 @@ export class AccountUi {
       el('div', { className: 'wallet-big', textContent: formatUsd(usd) }),
       el('div', {
         className: 'wallet-sol',
-        textContent: price ? formatSol(centsToLamportsFloor(usd, price)) : '—',
+        textContent: price ? formatSolShort(centsToLamportsFloor(usd, price)) : '—',
       }),
       me
         ? el(
@@ -1680,8 +1689,8 @@ export class AccountUi {
       return;
     }
     const trust = await api<{
-      company: string;
-      address: string;
+      company: string | null;
+      address: string | null;
       hotWalletAddress: string;
       cluster: string;
     }>('/api/trust');
@@ -1694,7 +1703,10 @@ export class AccountUi {
       reserves.data.ratioBps === null ? 'n/a' : (Number(reserves.data.ratioBps) / 10000).toFixed(2);
     footer.replaceChildren(
       this.trustLinks(),
-      `${trust.data.company}, ${trust.data.address} · `,
+      // The operator line appears once COMPANY_NAME and COMPANY_ADDRESS are configured.
+      trust.data.company && trust.data.address
+        ? `${trust.data.company}, ${trust.data.address} · `
+        : '',
       el('button', {
         className: 'link',
         textContent: t('terms'),

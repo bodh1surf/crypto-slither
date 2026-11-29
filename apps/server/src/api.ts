@@ -21,7 +21,7 @@ import {
   type SessionAccount,
 } from './auth/accounts.js';
 import type { TermsDoc } from './auth/terms.js';
-import type { Config } from './config.js';
+import { COMPANY_ADDRESS_UNSET, COMPANY_NAME_UNSET, type Config } from './config.js';
 import type { Db } from './db/db.js';
 import { playerBalanceCents } from './ledger/ledger.js';
 import type { RateLimiter } from './net/rateLimit.js';
@@ -690,9 +690,10 @@ export async function registerApi(app: FastifyInstance, d: ApiDeps): Promise<voi
 
   // --------------------------------------------------- public trust surface
   app.get('/api/reserves', async () => d.custody.reserves());
+  // null until the operator is configured, so pages show nothing rather than a placeholder.
   app.get('/api/trust', async () => ({
-    company: config.COMPANY_NAME,
-    address: config.COMPANY_ADDRESS,
+    company: config.COMPANY_NAME === COMPANY_NAME_UNSET ? null : config.COMPANY_NAME,
+    address: config.COMPANY_ADDRESS === COMPANY_ADDRESS_UNSET ? null : config.COMPANY_ADDRESS,
     hotWalletAddress: d.custody.hotAddress,
     cluster: config.SOLANA_CLUSTER,
     termsVersion: terms.version,

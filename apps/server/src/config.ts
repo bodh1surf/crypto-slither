@@ -161,8 +161,8 @@ const schema = z.object({
 export type Config = z.infer<typeof schema>;
 
 /** Cross-field rules that zod field validators cannot express. */
-const COMPANY_NAME_UNSET = COMPANY_NAME_UNSET_DEFAULT;
-const COMPANY_ADDRESS_UNSET = COMPANY_ADDRESS_UNSET_DEFAULT;
+export const COMPANY_NAME_UNSET = COMPANY_NAME_UNSET_DEFAULT;
+export const COMPANY_ADDRESS_UNSET = COMPANY_ADDRESS_UNSET_DEFAULT;
 
 function crossCheck(c: Config): string[] {
   const errs: string[] = [];

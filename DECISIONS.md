@@ -619,3 +619,37 @@ The owner chose unique display names, so a name now identifies exactly one playe
   - Also set: nosniff, `strict-origin-when-cross-origin`, a Permissions-Policy turning off camera, microphone, location and payment, and HSTS.
   - `vite preview` serves the build with the same headers. The game, sign-in, socket and `/fees` were checked under the policy with no violations.
 - **Other hosts** (such as nginx) are covered in `docs/DEPLOY_HEADERS.md`.
+
+## Polish pass: the plan's tiny fixes (2026-11-29)
+
+Items from `docs/IMPROVEMENT_PLAN.md` section 13 that didn't need the owner's input:
+
+- **Money format:** `formatUsd` adds thousands separators (`$2,572.79`). The new `formatSolShort` shows at most 4 decimals ("0.0066 SOL", "<0.0001 SOL") on the wallet card. `formatSol` still keeps every lamport for receipts. Tested.
+- **Copy:**
+  - "cash-out" is the noun and "cash out" the verb everywhere players read. The Terms are frozen at v1.
+  - "Practice for free" and "Skins" replace the longer labels.
+  - The signup name field says "Player name (shown to others)", so people know it's public.
+  - **The deposit fee line** now states the real break-even amounts ($1.11, $11.11, $105.00). The old "stake ÷ 0.9" was wrong for the capped $100 game.
+  - **The "how it works" line** mentions the cap.
+  - **The Fair play page** no longer says random parts never decide who gets paid: an equal head-on picks the survivor.
+- **Footer:** the operator line is left out until `COMPANY_NAME` and `COMPANY_ADDRESS` are set (`/api/trust` returns null) instead of showing a placeholder.
+- **Lobby:**
+  - The player-count chip appears from 100 players.
+  - Your own leaderboard row is highlighted.
+  - The roaming lobby snakes use only on-theme skins (no Toxic green, no money gold).
+- **Tab title** follows the state: lobby, "Practice · Snake Arena", "$1 game · Snake Arena", "Watching · Snake Arena".
+- **Minimap:** remembers whether it was open.
+- **Reconnect:**
+  - **Backoff and jitter:** waits about 1.5 s, 3 s, 5 s, then 10 s, each varied by ±25% so one restart doesn't cause retry waves. It resets only on a real session (welcome), not just an open socket.
+  - **Visible notice:** a countdown and a real "Retry now" button, above the lobby, readable in both themes.
+  - **Sign-in and sign-out** reconnect quietly.
+- **Copy safety:** a missing copy key now falls back to a generic message instead of throwing inside the socket handler. The `practice_unavailable` rejection had no text and crashed the handler.
+- **Site files:** a branded `404.html` (static hosts serve it for unknown paths), and `robots.txt` (the API isn't crawled; the sitemap waits for the domain).
+- **Clean-up:** the first lobby's unused styles and five unused copy keys are gone. Month names and digit grouping use English, to match the page.
+- **Still to do** (owner input or bigger changes):
+  - US or UK spelling throughout
+  - hiding unopened tiers or a "bigger games coming" line
+  - Terms v2
+  - the tabbed lobby card and settings tabs
+  - removing the duplicate header wallet controls
+  - your rank when you're outside the top 20

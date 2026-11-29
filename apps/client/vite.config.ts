@@ -86,6 +86,7 @@ export default defineConfig({
         fees: page('fees.html'),
         fairPlay: page('fair-play.html'),
         status: page('status.html'),
+        notFound: page('404.html'),
       },
     },
   },

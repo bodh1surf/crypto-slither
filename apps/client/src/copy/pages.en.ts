@@ -13,6 +13,11 @@ export const pagesEn = {
   pgTrustFair: 'Fair play',
   pgTrustStatus: 'Status',
 
+  // ---- 404
+  pg404Title: 'Page not found',
+  pg404Lead: 'That page doesn’t exist, or it has moved. The game is one click away.',
+  pg404Play: 'Go to the game',
+
   // ---- /fees
   pgFeesTitle: 'Fees',
   pgFeesLead:
@@ -65,7 +70,7 @@ export const pagesEn = {
     'How you steer, when you boost, which fights you take and when you cash out. Every movement, collision and payout is worked out on our server 20 times a second, the same way for everyone. Your browser only sends the direction you’re steering and whether you’re boosting.',
   pgFairChanceTitle: 'The only random parts',
   pgFairChanceLead:
-    'None of these decides who gets paid. Each comes from a seeded random generator whose seed is logged, so any game can be replayed exactly.',
+    'None of these pays anyone directly. The rare equal head-on decides which snake survives, and the other’s gold spills for anyone to collect. Each comes from a seeded random generator whose seed is logged, so any game can be replayed exactly.',
   pgFairSpawn: 'Where you appear',
   pgFairSpawnA:
     'A spot that passes our safety rules: space around it and away from the wall. Everyone gets the same stake and the same 1.5-second spawn shield.',

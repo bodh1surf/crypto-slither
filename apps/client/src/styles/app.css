@@ -80,11 +80,16 @@ button:hover {
 }
 #notice {
   position: fixed;
+  z-index: 9;
   top: 12px;
   left: 50%;
   transform: translateX(-50%);
-  background: var(--danger-bg);
-  border: 1px solid var(--danger-line);
+  /* Readable in both themes: the danger colour on a light tint of the panel colour. */
+  color: var(--danger);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--danger) 10%, var(--bg-1));
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+  box-shadow: var(--shadow-card);
   padding: 8px 14px;
   border-radius: 8px;
 }
@@ -437,35 +442,12 @@ body.touch .account-bar {
   color: var(--text-muted);
   width: 2em;
 }
-.lobby-name {
-  margin-top: 10px;
-  font-size: 18px;
-}
-.lobby-wallet {
-  margin: 10px auto;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  max-width: 280px;
-}
-.lobby-wallet .bal-big {
-  font-size: 24px;
-  font-weight: 700;
-  color: var(--gold);
-}
-.lobby-wallet .row {
-  justify-content: center;
-}
 button.google {
   background: #fff;
   color: #1f1f1f;
 }
 a.button.discord {
   background: #5865f2;
-  margin-top: 10px;
-}
-.mini-board {
-  text-align: left;
   margin-top: 10px;
 }
 footer {

@@ -5,6 +5,9 @@
  * is hidden and when the player prefers reduced motion.
  */
 import { Rng, SKINS, type SnakeView } from '@arena/shared';
+
+/** Skins that sit well on the violet theme (no Toxic green; gold means money). */
+const LOBBY_SKINS = SKINS.filter((s) => ['royal', 'glacier', 'mint', 'ember'].includes(s.id));
 import { Renderer } from './render.js';
 
 interface Roamer {
@@ -43,7 +46,7 @@ export function startLobbyArt(canvas: HTMLCanvasElement): void {
       speed: rng.range(0.9, 1.6),
       phase: rng.range(0, Math.PI * 2),
       wobble: rng.range(0.0006, 0.0013),
-      skin: (SKINS[(i * 2 + 1) % SKINS.length] ?? SKINS[0])?.wireId ?? 0,
+      skin: (LOBBY_SKINS[i % LOBBY_SKINS.length] ?? SKINS[0])?.wireId ?? 0,
       mass: rng.range(30, 120),
       trail,
     };
