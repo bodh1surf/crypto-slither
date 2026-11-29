@@ -56,6 +56,7 @@ import {
   type MotionState,
   type Tier,
   type UsdCents,
+  type PracticeDifficulty,
 } from '@arena/shared';
 import { settleA } from '../money/settleA.js';
 import type { Logger } from '../logger.js';
@@ -83,6 +84,8 @@ export interface Snake {
   boosting: boolean;
   boostTicks: number;
   kills: number;
+  /** Most this snake has carried during its life (death screen). */
+  peak: UsdCents;
   /** Ledger account of a paid snake; null for play-value snakes. */
   accountId: bigint | null;
   /** Active cashout countdown. */
@@ -138,6 +141,8 @@ export interface ArenaOptions {
   }) => void;
   /** Practice arena: bots only, nothing is paid, cashout countdown pays nothing. */
   practice?: boolean;
+  /** Practice only: shown to the player so the difficulty is never hidden. */
+  practiceDifficulty?: PracticeDifficulty;
   /** Statistical flags for human review (collusion etc.). */
   onSuspicious?: (kind: SuspicionKind, details: Record<string, unknown>) => void;
   /**
@@ -263,6 +268,7 @@ export class Arena implements GameHost {
       paid: this.paid,
       practice: this.practice,
       stakeCents: this.tier.stake.toString(),
+      ...(this.opts.practiceDifficulty ? { difficulty: this.opts.practiceDifficulty } : {}),
     });
     if (resumed && sn) {
       p.send({ t: 'spawned', snakeId: sn.id });
@@ -573,6 +579,29 @@ export class Arena implements GameHost {
     return this.players.size;
   }
 
+  // ------------------------------------------------------- top ten
+
+  /** Once a second: the ten richest snakes to everyone, with each player's own rank. */
+  private sendTop(): void {
+    if (this.players.size === 0) return;
+    const ranked = [...this.snakes.values()].sort((a, b) =>
+      a.value === b.value ? a.id - b.id : a.value > b.value ? -1 : 1,
+    );
+    const rows = ranked
+      .slice(0, 10)
+      .map((s) => ({ name: s.player.name, valueCents: s.value.toString() }));
+    const rankOf = new Map(ranked.map((s, i) => [s.id, i + 1]));
+    for (const p of this.players) {
+      const own = this.byPlayer.get(p);
+      p.send({
+        t: 'top',
+        rows,
+        rank: own ? (rankOf.get(own.id) ?? null) : null,
+        of: ranked.length,
+      });
+    }
+  }
+
   // ------------------------------------------------------------- minimap
 
   private readonly minimapFrames: { tick: number; bytes: Uint8Array }[] = [];
@@ -745,6 +774,7 @@ export class Arena implements GameHost {
       boosting: false,
       boostTicks: 0,
       kills: 0,
+      peak: stake,
       accountId,
       cashout: null,
       cashoutCooldownUntil: 0,
@@ -810,6 +840,7 @@ export class Arena implements GameHost {
       this.replay.write({ k: 'in', tick: this.tickNo, i: this.tickInputs });
     this.sendSnapshots();
     this.minimap();
+    if (this.tickNo % TICK_HZ === 0) this.sendTop();
     this.lastTickCost = performance.now() - t0;
   }
 
@@ -984,7 +1015,19 @@ export class Arena implements GameHost {
       reason,
       killer: killer ? killer.player.name : null,
       valueCents: carried.toString(),
+      secondsAlive: Math.floor((this.tickNo - sn.spawnTick) / TICK_HZ),
+      kills: sn.kills,
+      peakCents: (sn.peak > carried ? sn.peak : carried).toString(),
     });
+    if (killer) {
+      const msg = {
+        t: 'kill',
+        killer: killer.player.name,
+        victim: sn.player.name,
+        valueCents: carried.toString(),
+      } as const;
+      for (const p of this.players) p.send(msg);
+    }
     this.removeSnake(sn);
     this.wall.onPlayerRemoved(this.snakes.size);
   }
@@ -1085,6 +1128,7 @@ export class Arena implements GameHost {
         this.orbWire.remove(o);
         this.orbs.delete(o.id);
         sn.value = cents(sn.value + o.value);
+        if (sn.value > sn.peak) sn.peak = sn.value;
       });
     }
   }

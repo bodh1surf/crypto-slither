@@ -1,0 +1,459 @@
+/* Base, game screen, panels, modals and account UI. Colours come from tokens.css. */
+:root {
+  color-scheme: dark;
+  font-family: var(--font-text);
+}
+html,
+body {
+  margin: 0;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg-0);
+  color: var(--text-strong);
+}
+#game {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  display: block;
+  cursor: crosshair;
+}
+.panel {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  background: linear-gradient(180deg, rgb(var(--bg-2-rgb) / 0.97), rgb(var(--bg-1-rgb) / 0.97));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 28px 32px;
+  min-width: 300px;
+  text-align: center;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.05),
+    var(--shadow-card);
+}
+.panel h1 {
+  margin: 0 0 6px;
+  font-size: 28px;
+}
+.panel p {
+  margin: 6px 0 16px;
+  color: var(--text);
+}
+input {
+  font-size: 18px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-1);
+  color: var(--text-strong);
+  width: 220px;
+}
+button {
+  font-size: 18px;
+  padding: 10px 26px;
+  border-radius: 8px;
+  border: 0;
+  background: var(--violet);
+  color: var(--on-violet);
+  font-weight: 700;
+  cursor: pointer;
+  margin-top: 12px;
+}
+button:hover {
+  filter: brightness(1.1);
+}
+#deathValue {
+  color: var(--text-muted);
+}
+#debug {
+  position: fixed;
+  left: 8px;
+  bottom: 6px;
+  font:
+    12px ui-monospace,
+    monospace;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+#notice {
+  position: fixed;
+  z-index: 9;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  /* Readable in both themes: the danger colour on a light tint of the panel colour. */
+  color: var(--danger);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--danger) 10%, var(--bg-1));
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+  box-shadow: var(--shadow-card);
+  padding: 8px 14px;
+  border-radius: 8px;
+}
+.account-bar {
+  position: fixed;
+  top: 10px;
+  right: 12px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 14px;
+  z-index: 5;
+}
+.account-bar .bal {
+  color: var(--gold);
+  font-weight: 600;
+}
+button.link {
+  background: none;
+  color: var(--link);
+  padding: 0;
+  margin: 0;
+  font-size: inherit;
+  font-weight: 400;
+}
+button.small,
+a.button {
+  font-size: 14px;
+  padding: 6px 14px;
+  margin: 0;
+}
+a.button {
+  display: inline-block;
+  border-radius: 8px;
+  background: var(--line);
+  color: var(--text-strong);
+  text-decoration: none;
+}
+a.button.primary {
+  background: var(--violet);
+  color: var(--on-violet);
+  font-weight: 700;
+}
+.modal {
+  position: fixed;
+  inset: 0;
+  background: rgb(var(--bg-0-rgb) / 0.7);
+  backdrop-filter: blur(4px);
+  z-index: 10;
+}
+.modal[hidden] {
+  display: none;
+}
+.modal-box {
+  width: min(520px, 92vw);
+  max-height: 86dvh;
+  overflow: auto;
+  text-align: left;
+  padding: 26px 28px;
+}
+.modal-box h2 {
+  margin: 0 0 6px;
+  padding-right: 40px;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--text-strong);
+}
+.modal-box .modal-x {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 34px;
+  height: 34px;
+  font-size: 14px;
+}
+.modal-box button.close {
+  display: none;
+}
+:focus-visible {
+  outline: 2px solid var(--violet-soft);
+  outline-offset: 2px;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.stack input:not([type='checkbox']) {
+  width: auto;
+}
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: left;
+  color: var(--text);
+}
+.check input {
+  width: auto;
+  margin: 2px 0 0;
+  accent-color: var(--violet);
+}
+.error {
+  color: var(--danger-soft);
+  min-height: 1em;
+}
+.muted {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.fee-line {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin-top: 4px;
+}
+.addr {
+  display: block;
+  word-break: break-all;
+  background: var(--bg-1);
+  padding: 8px;
+  border-radius: 6px;
+  margin: 8px 0;
+}
+.qr svg {
+  width: 200px;
+  height: 200px;
+  background: #fff;
+  border-radius: 8px;
+}
+.row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.terms {
+  white-space: pre-wrap;
+  font:
+    13px/1.5 system-ui,
+    sans-serif;
+}
+.history,
+.how {
+  font-size: 14px;
+  color: var(--text);
+}
+details {
+  margin: 6px 0;
+}
+summary {
+  cursor: pointer;
+}
+.close {
+  display: block;
+  margin-top: 14px;
+}
+button.cashout {
+  color: var(--on-gold);
+  position: fixed;
+  right: 16px;
+  bottom: 34px;
+  z-index: 6;
+  font-size: 16px;
+  padding: 12px 18px;
+  background: linear-gradient(
+    90deg,
+    var(--gold) calc(var(--progress, 0) * 100%),
+    var(--gold-strong) 0
+  );
+}
+button.cashout.counting {
+  background: linear-gradient(90deg, var(--success) calc(var(--progress, 0) * 100%), var(--gold) 0);
+}
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 80px;
+  transform: translateX(-50%);
+  background: rgb(var(--bg-1-rgb) / 0.95);
+  border: 1px solid var(--violet);
+  padding: 10px 16px;
+  border-radius: 10px;
+  z-index: 8;
+  max-width: 90vw;
+  text-align: center;
+}
+.withdraw input {
+  width: 100%;
+  box-sizing: border-box;
+}
+button.secondary {
+  background: var(--line);
+  color: var(--text-strong);
+  font-size: 15px;
+}
+.practice-value {
+  color: var(--text-disabled) !important;
+  text-decoration: line-through;
+}
+#practiceBanner {
+  position: fixed;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgb(var(--bg-3-rgb) / 0.9);
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.minimap {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  width: 150px;
+  height: 150px;
+  z-index: 4;
+  pointer-events: none;
+}
+.minimap-toggle {
+  position: fixed;
+  top: 10px;
+  left: 166px;
+  z-index: 4;
+  margin: 0;
+  padding: 4px 8px;
+  font-size: 14px;
+  background: var(--line);
+  color: var(--text-strong);
+}
+.joy-base {
+  position: fixed;
+  width: 120px;
+  height: 120px;
+  margin: -60px 0 0 -60px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.06);
+  z-index: 5;
+  pointer-events: none;
+}
+.joy-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.4);
+}
+.boost-btn {
+  position: fixed;
+  right: 18px;
+  bottom: 24px;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  font-size: 18px;
+  z-index: 6;
+  margin: 0;
+  background: rgb(var(--violet-rgb) / 0.85);
+  color: var(--on-violet);
+  box-shadow: 0 8px 30px rgb(var(--violet-rgb) / 0.4);
+}
+/* On touch, the cashout button sits above boost: reachable without lifting the steering thumb. */
+body.touch button.cashout {
+  right: 14px;
+  bottom: 132px;
+  font-size: 17px;
+  line-height: 1.25;
+  padding: 12px 18px;
+  /* Two short lines ("Hold to cash out" / the amount) keep the button narrow on phones. */
+  white-space: pre-line;
+}
+body.touch .account-bar {
+  font-size: 16px;
+}
+#landscape {
+  display: none;
+}
+@media (orientation: portrait) and (pointer: coarse) {
+  #landscape {
+    display: flex;
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-0);
+    font-size: 20px;
+    text-align: center;
+    padding: 24px;
+  }
+}
+.tiers {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin: 12px 0 4px;
+}
+.tiers button {
+  margin: 0;
+  min-width: 70px;
+  background: var(--bg-2);
+  color: var(--text-strong);
+  border: 2px solid var(--line);
+}
+.tiers button.selected {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+.tiers button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.levelbar {
+  margin: 10px auto 4px;
+  width: 240px;
+  font-size: 12px;
+  color: var(--text);
+}
+.levelbar .track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+  margin-top: 4px;
+}
+.levelbar .fill {
+  height: 100%;
+  background: var(--success);
+}
+.board {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  margin: 6px 0;
+}
+.board td {
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--bg-2);
+}
+.board td.money {
+  color: var(--gold);
+  text-align: right;
+}
+.board td.rank {
+  color: var(--text-muted);
+  width: 2em;
+}
+button.google {
+  background: #fff;
+  color: #1f1f1f;
+}
+a.button.discord {
+  background: #5865f2;
+  margin-top: 10px;
+}
+footer {
+  position: fixed;
+  right: 8px;
+  bottom: 6px;
+  font-size: 11px;
+  color: var(--text-disabled);
+}

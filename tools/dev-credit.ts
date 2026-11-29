@@ -8,6 +8,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
 import { createDb, tx } from '../apps/server/src/db/db.js';
 import {
   L,
@@ -16,12 +17,8 @@ import {
   postEntry,
 } from '../apps/server/src/ledger/ledger.js';
 
-const env = Object.fromEntries(
-  readFileSync('apps/server/.env', 'utf8')
-    .split('\n')
-    .filter((l) => /^[A-Z_]+=/.test(l))
-    .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1).trim()]),
-);
+// Node's own parser, the one the server's --env-file uses (quotes, # comments).
+const env = parseEnv(readFileSync('apps/server/.env', 'utf8')) as Record<string, string>;
 const url = env['DATABASE_URL'] ?? '';
 if (
   env['NODE_ENV'] !== 'development' ||

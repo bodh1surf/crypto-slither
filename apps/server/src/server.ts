@@ -5,7 +5,7 @@
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import websocket from '@fastify/websocket';
 import rateLimit from '@fastify/rate-limit';
-import { PROTOCOL_VERSION, TICK_HZ } from '@arena/shared';
+import { PROTOCOL_VERSION, TICK_HZ, type ServerControl } from '@arena/shared';
 import type { WebSocket } from 'ws';
 import type { Config } from './config.js';
 import { flagsFrom, publicFlags } from './flags.js';
@@ -65,6 +65,18 @@ export async function buildApp(deps: AppDeps): Promise<App> {
   });
   await fastify.register(websocket, { options: { maxPayload: 1024 } });
 
+  // Security headers on every response. The server only returns JSON and redirects (the
+  // client is a static site with its own headers, see apps/client/public/_headers), so the
+  // content policy can forbid everything.
+  const hsts = config.NODE_ENV === 'production';
+  fastify.addHook('onSend', async (_req, reply) => {
+    reply.header('x-content-type-options', 'nosniff');
+    reply.header('referrer-policy', 'no-referrer');
+    reply.header('x-frame-options', 'DENY');
+    reply.header('content-security-policy', "default-src 'none'; frame-ancestors 'none'");
+    if (hsts) reply.header('strict-transport-security', 'max-age=31536000; includeSubDomains');
+  });
+
   fastify.addHook('onSend', async (req, reply) => {
     const origin = req.headers.origin;
     if (origin && (origins.length === 0 || origins.includes(origin))) {
@@ -80,6 +92,14 @@ export async function buildApp(deps: AppDeps): Promise<App> {
     ...game.stats(),
   }));
   fastify.get('/api/flags', async () => publicFlags(flags));
+  // Lets account routes (friends) show who is online without reaching into the game.
+  fastify.decorate('notify', (accountId: bigint, m: ServerControl) =>
+    sessions.notify(`acct:${accountId.toString()}`, m),
+  );
+  fastify.decorate('gameStats', () => game.stats());
+  fastify.decorate('isOnline', (accountId: bigint) =>
+    sessions.isConnected(`acct:${accountId.toString()}`),
+  );
   if (deps.registerRoutes) await deps.registerRoutes(fastify);
 
   const gameDeps: GameSocketDeps = {

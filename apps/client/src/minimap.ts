@@ -5,6 +5,7 @@
  */
 import type { MinimapFrame } from '@arena/shared';
 import { t } from './copy/index.js';
+import { THEME } from './theme.js';
 
 const SIZE = 150;
 
@@ -30,9 +31,12 @@ export class Minimap {
     this.toggle.className = 'minimap-toggle';
     this.toggle.textContent = '◎';
     this.toggle.setAttribute('aria-label', t('minimapToggle'));
-    this.collapsed = touch; // on mobile it starts collapsed
+    // Remembered per browser; the first time, it starts collapsed on mobile.
+    const saved = localStorage.getItem('minimapCollapsed');
+    this.collapsed = saved === null ? touch : saved === '1';
     this.toggle.addEventListener('click', () => {
       this.collapsed = !this.collapsed;
+      localStorage.setItem('minimapCollapsed', this.collapsed ? '1' : '0');
       this.apply();
     });
     document.body.append(this.canvas, this.toggle);
@@ -55,14 +59,21 @@ export class Minimap {
     const { ctx } = this;
     const r = SIZE / 2 - 4;
     ctx.clearRect(0, 0, SIZE, SIZE);
-    ctx.fillStyle = 'rgba(10, 14, 24, 0.75)';
+    ctx.fillStyle = THEME.minimapBg;
     ctx.beginPath();
     ctx.arc(SIZE / 2, SIZE / 2, r, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#ff3b4e';
+    ctx.strokeStyle = THEME.minimapFrame;
     ctx.lineWidth = 2;
     ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.strokeStyle = THEME.wall;
+    ctx.globalAlpha = 0.7;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(SIZE / 2, SIZE / 2, r - 3, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = THEME.minimapDot;
     const n = f.dots.length >> 1;
     for (let i = 0; i < n; i++) {
       const x = SIZE / 2 + (f.dots[i * 2] as number) * r;
@@ -74,7 +85,7 @@ export class Minimap {
       const y = SIZE / 2 + (f.dots[f.crown * 2 + 1] as number) * r;
       ctx.font = '14px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#f5c542';
+      ctx.fillStyle = THEME.gold;
       ctx.fillText('♛', x, y - 3);
     }
   }

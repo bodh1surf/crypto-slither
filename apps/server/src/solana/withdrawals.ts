@@ -27,6 +27,12 @@ export interface WithdrawalLimits {
   maxPerDay: number;
   maxCentsPerDay: bigint;
   requirePlayAfterDeposit: boolean;
+  /**
+   * Account safety: withdraw only to a saved address that was confirmed by email and
+   * has passed its hold, and never while withdrawals are paused after a password or
+   * 2FA change. On in production; some older tests turn it off.
+   */
+  securityHolds?: boolean;
 }
 
 export type WithdrawError =
@@ -38,7 +44,11 @@ export type WithdrawError =
   | 'daily_count_limit'
   | 'daily_amount_limit'
   | 'play_required'
-  | 'invalid_key';
+  | 'invalid_key'
+  | 'withdrawals_frozen'
+  | 'address_not_saved'
+  | 'address_unconfirmed'
+  | 'address_on_hold';
 
 export type WithdrawResult =
   | {
@@ -125,6 +135,30 @@ export class WithdrawalService {
         if (dn >= limits.maxPerDay) throw new WithdrawError_('daily_count_limit');
         if (ds + input.amountCents > limits.maxCentsPerDay)
           throw new WithdrawError_('daily_amount_limit');
+
+        if (limits.securityHolds) {
+          const s = await t.query<{
+            frozen: boolean;
+            saved: boolean;
+            confirmed: boolean;
+            ready: boolean;
+          }>(
+            `SELECT COALESCE(a.withdrawals_frozen_until > now(), false) AS frozen,
+                    w.id IS NOT NULL AS saved,
+                    w.confirmed_at IS NOT NULL AS confirmed,
+                    COALESCE(w.usable_after <= now(), false) AS ready
+               FROM accounts a
+               LEFT JOIN withdrawal_addresses w
+                 ON w.account_id = a.id AND w.address = $2 AND w.removed_at IS NULL
+              WHERE a.id = $1`,
+            [accountId.toString(), input.toAddress],
+          );
+          const row = s.rows[0];
+          if (!row || row.frozen) throw new WithdrawError_('withdrawals_frozen');
+          if (!row.saved) throw new WithdrawError_('address_not_saved');
+          if (!row.confirmed) throw new WithdrawError_('address_unconfirmed');
+          if (!row.ready) throw new WithdrawError_('address_on_hold');
+        }
 
         if (limits.requirePlayAfterDeposit) {
           const r = await t.query<{ ok: boolean }>(
@@ -225,7 +259,8 @@ export class WithdrawalService {
     }
   }
 
-  private async existing(accountId: bigint, clientKey: string): Promise<WithdrawResult | null> {
+  /** The withdrawal already made with this client key, if any (idempotent retries). */
+  async existing(accountId: bigint, clientKey: string): Promise<WithdrawResult | null> {
     const r = await this.d.db.query<{
       id: bigint;
       amount_cents: bigint;

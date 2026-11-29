@@ -102,5 +102,6 @@ describe('settlement (both implementations)', () => {
       ),
       { numRuns: 100_000 },
     );
-  });
+    // Pure CPU work (100,000 cases): give it room on slower machines instead of fewer cases.
+  }, 120_000);
 });

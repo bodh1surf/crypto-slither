@@ -22,6 +22,7 @@ export class AuthError extends Error {
       | 'terms_not_accepted'
       | 'terms_outdated'
       | 'email_taken'
+      | 'name_taken'
       | 'bad_credentials'
       | 'account_unavailable',
     message: string,
@@ -31,6 +32,11 @@ export class AuthError extends Error {
 }
 
 const ARGON = { memoryCost: 19456, timeCost: 2, parallelism: 1 } as const;
+export const hashPassword = (pw: string): Promise<string> => argonHash(pw, ARGON);
+export const verifyPassword = (hash: string, pw: string): Promise<boolean> =>
+  hash === '' ? Promise.resolve(false) : argonVerify(hash, pw).catch(() => false);
+/** The one password rule, shared by signup, reset and change. */
+export const passwordOk = (pw: string): boolean => pw.length >= 10 && pw.length <= 200;
 // Verified against when the email is unknown, so timing does not reveal which emails exist.
 let dummyHash: Promise<string> | null = null;
 
@@ -46,12 +52,18 @@ export interface SignupInput {
   userAgent: string | null;
 }
 
+/** A unique-index violation on the display name (migration 008), as opposed to the email. */
+const isNameTaken = (err: unknown): boolean =>
+  (err as { code?: string; constraint?: string }).code === '23505' &&
+  (err as { constraint?: string }).constraint === 'accounts_display_name_lower';
+const NAME_TAKEN = 'That name is taken. Try another.';
+
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,24}$/;
 
 export async function signup(db: Db, terms: TermsDoc, s: SignupInput): Promise<bigint> {
   const email = s.email.trim();
   if (!EMAIL_RE.test(email)) throw new AuthError('invalid_email', 'Enter a valid email address.');
-  if (s.password.length < 10 || s.password.length > 200) {
+  if (!passwordOk(s.password)) {
     throw new AuthError('weak_password', 'Use at least 10 characters.');
   }
   const name = s.displayName.trim();
@@ -82,6 +94,7 @@ export async function signup(db: Db, terms: TermsDoc, s: SignupInput): Promise<b
       return id;
     });
   } catch (err) {
+    if (isNameTaken(err)) throw new AuthError('name_taken', NAME_TAKEN);
     if ((err as { code?: string }).code === '23505')
       throw new AuthError('email_taken', 'That email is already registered.');
     throw err;
@@ -132,18 +145,20 @@ export async function login(db: Db, email: string, password: string): Promise<bi
   return row.id;
 }
 
-const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
+export const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
 
 export async function createSession(
   db: Db,
   accountId: bigint,
   ip: string,
   ttlDays: number,
+  userAgent: string | null = null,
 ): Promise<string> {
   const token = randomBytes(32).toString('base64url');
   await db.query(
-    `INSERT INTO sessions (token_hash, account_id, expires_at, ip) VALUES ($1, $2, now() + ($3 || ' days')::interval, $4)`,
-    [sha256(token), accountId.toString(), String(ttlDays), ip],
+    `INSERT INTO sessions (token_hash, account_id, expires_at, ip, user_agent)
+     VALUES ($1, $2, now() + ($3 || ' days')::interval, $4, $5)`,
+    [sha256(token), accountId.toString(), String(ttlDays), ip, userAgent?.slice(0, 300) ?? null],
   );
   return token;
 }
@@ -190,7 +205,9 @@ export async function findGoogleAccount(
     return bySub.rows[0].id;
   }
   const byEmail = await db.query<{ id: bigint; status: string }>(
-    'UPDATE accounts SET google_sub = $1 WHERE lower(email) = lower($2) AND google_sub IS NULL RETURNING id, status',
+    // Google has verified the email, so linking also confirms it.
+    `UPDATE accounts SET google_sub = $1, email_verified_at = COALESCE(email_verified_at, now())
+      WHERE lower(email) = lower($2) AND google_sub IS NULL RETURNING id, status`,
     [sub, email],
   );
   const row = byEmail.rows[0];
@@ -232,8 +249,8 @@ export async function signupWithGoogle(
   try {
     return await tx(db, async (t) => {
       const r = await t.query<{ id: bigint }>(
-        `INSERT INTO accounts (email, password_hash, display_name, created_ip, age_confirmed_at, age_confirmed_ip, google_sub)
-         VALUES ($1, '', $2, $3, now(), $3, $4) RETURNING id`,
+        `INSERT INTO accounts (email, password_hash, display_name, created_ip, age_confirmed_at, age_confirmed_ip, google_sub, email_verified_at)
+         VALUES ($1, '', $2, $3, now(), $3, $4, now()) RETURNING id`,
         [g.email, name, s.ip, g.sub],
       );
       const id = (r.rows[0] as { id: bigint }).id;
@@ -242,6 +259,7 @@ export async function signupWithGoogle(
       return id;
     });
   } catch (err) {
+    if (isNameTaken(err)) throw new AuthError('name_taken', NAME_TAKEN);
     if ((err as { code?: string }).code === '23505')
       throw new AuthError('email_taken', 'That account already exists. Sign in instead.');
     throw err;
@@ -258,8 +276,13 @@ export async function setDisplayName(
   if (name.length < 2 || name.length > 16 || /[\p{C}<>]/u.test(name)) {
     throw new AuthError('invalid_name', 'Name must be 2 to 16 characters.');
   }
-  await db.query('UPDATE accounts SET display_name = $2 WHERE id = $1', [
-    accountId.toString(),
-    name,
-  ]);
+  try {
+    await db.query('UPDATE accounts SET display_name = $2 WHERE id = $1', [
+      accountId.toString(),
+      name,
+    ]);
+  } catch (err) {
+    if (isNameTaken(err)) throw new AuthError('name_taken', NAME_TAKEN);
+    throw err;
+  }
 }

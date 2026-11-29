@@ -16,7 +16,9 @@ import {
   decodeSnapshot,
   encodeInput,
   encodeSnapshot,
+  formatSolShort,
   formatUsd,
+  lamports,
   mulDivFloor,
   parseClientControl,
   sanitizeName,
@@ -63,6 +65,18 @@ describe('money', () => {
     expect(formatUsd(cents(0n))).toBe('$0.00');
     expect(formatUsd(cents(105n))).toBe('$1.05');
     expect(formatUsd(cents(-250n))).toBe('-$2.50');
+    expect(formatUsd(cents(257279n))).toBe('$2,572.79');
+    expect(formatUsd(cents(123456789n))).toBe('$1,234,567.89');
+    expect(formatUsd(cents(-100000n))).toBe('-$1,000.00');
+    expect(formatUsd(cents(99999n))).toBe('$999.99');
+    expect(formatSolShort(lamports(0n))).toBe('0 SOL');
+    expect(formatSolShort(lamports(6_666_666n))).toBe('0.0066 SOL');
+    expect(formatSolShort(lamports(1_234_567_890n))).toBe('1.2345 SOL');
+    expect(formatSolShort(lamports(2_000_000_000n))).toBe('2 SOL');
+    expect(formatSolShort(lamports(5_000n))).toBe('<0.0001 SOL');
+    expect(formatSolShort(lamports(-5_000n))).toBe('-<0.0001 SOL');
+    expect(formatSolShort(lamports(5_000n), 0)).toBe('<0.1 SOL'); // clamped to 1..9 places
+    expect(formatSolShort(lamports(1n), 12)).toBe('0.000000001 SOL');
   });
 });
 

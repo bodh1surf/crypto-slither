@@ -30,7 +30,7 @@ async function newAccount(): Promise<bigint> {
   accountSeq++;
   const r = await db.query<{ id: bigint }>(
     `INSERT INTO accounts (email, password_hash, display_name, created_ip, age_confirmed_at, age_confirmed_ip)
-     VALUES ($1, 'x', 'p', '127.0.0.1', now(), '127.0.0.1') RETURNING id`,
+     VALUES ($1, 'x', 'p' || substr(md5($1), 1, 10), '127.0.0.1', now(), '127.0.0.1') RETURNING id`,
     [`l${accountSeq}-${randomUUID()}@test.local`],
   );
   const id = r.rows[0]!.id;
@@ -173,5 +173,21 @@ describe('ledger', () => {
     const r = await reservesSnapshot(db);
     expect(r.cashLamports).toBeGreaterThan(0n);
     expect(r.liabilitiesCents).toBeGreaterThan(0n);
+  });
+});
+
+describe('database pool', () => {
+  it('survives an idle connection being dropped by the database', async () => {
+    const { createDb } = await import('../src/db/db.js');
+    const url = (db as unknown as { options: { connectionString: string } }).options
+      .connectionString;
+    const pool = createDb(url);
+    const pid = (await pool.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+    // Kill the idle connection from another session, as a database restart would.
+    await db.query('SELECT pg_terminate_backend($1)', [pid]);
+    await new Promise((r) => setTimeout(r, 300));
+    // The process is still alive and the pool reconnects for the next query.
+    expect((await pool.query<{ one: number }>('SELECT 1 AS one')).rows[0]!.one).toBe(1);
+    await pool.end();
   });
 });

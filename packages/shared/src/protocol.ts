@@ -461,6 +461,12 @@ export function decodeMinimap(bytes: Uint8Array): MinimapFrame | null {
 
 // ----------------------------------------------------------- Control (JSON)
 
+/**
+ * Practice difficulty. Training is clearly labelled as easier than real games; Real-speed
+ * matches the full bot count and skill. Paid games never have bots.
+ */
+export type PracticeDifficulty = 'training' | 'normal' | 'real';
+
 export type ClientControl =
   | { t: 'hello'; v: number; name: string; token?: string }
   | { t: 'ping'; c: number }
@@ -469,8 +475,8 @@ export type ClientControl =
   /** Start a cashout of everything carried (hold to cash out; release = cashoutCancel). */
   | { t: 'cashout' }
   | { t: 'cashoutCancel' }
-  /** Enter / leave the bots-only practice arena. */
-  | { t: 'practice' }
+  /** Enter / leave the bots-only practice arena, at a difficulty (default normal). */
+  | { t: 'practice'; difficulty?: PracticeDifficulty }
   /** Choose the stake tier ($1 / $10 / $100) before playing. */
   | { t: 'selectTier'; tier: string }
   | { t: 'leavePractice' }
@@ -507,7 +513,16 @@ export type ServerControl =
       resumed: boolean;
     }
   | { t: 'spawned'; snakeId: number }
-  | { t: 'died'; reason: DeathReason; killer: string | null; valueCents: string }
+  | {
+      t: 'died';
+      reason: DeathReason;
+      killer: string | null;
+      valueCents: string;
+      /** Life summary for the death screen. */
+      secondsAlive: number;
+      kills: number;
+      peakCents: string;
+    }
   | { t: 'kicked'; reason: 'new_session' | 'protocol' | 'shutdown' | 'rate_limited' }
   | { t: 'pong'; c: number; s: number }
   | { t: 'error'; code: string; message: string }
@@ -523,6 +538,20 @@ export type ServerControl =
     }
   | { t: 'entryRejected'; reason: EntryRejectReason }
   | { t: 'refunded'; cents: string; reason: 'server_fault' }
+  /**
+   * Once a second: the arena's ten snakes carrying the most (values are public; they show
+   * above every snake), plus this player's own rank (null while not alive) and the count.
+   */
+  | {
+      t: 'top';
+      rows: { name: string; valueCents: string }[];
+      rank: number | null;
+      of: number;
+    }
+  /** Kill feed: sent to everyone in the arena. valueCents = what the victim carried. */
+  | { t: 'kill'; killer: string; victim: string; valueCents: string }
+  /** A friend sent you a direct message (open the DMs panel to read it). */
+  | { t: 'dm'; from: string }
   /** Who a dead player is now watching; snakeId 0 = nobody to watch. */
   | { t: 'spectating'; snakeId: number; name: string | null }
   | {
@@ -531,6 +560,8 @@ export type ServerControl =
       paid: boolean;
       practice: boolean;
       stakeCents: string;
+      /** Practice only: how hard the bots are. */
+      difficulty?: PracticeDifficulty;
     };
 
 export const NAME_MAX = 16;
@@ -575,8 +606,12 @@ export function parseClientControl(text: string): ClientControl | null {
     }
     case 'cashoutCancel':
       return { t: 'cashoutCancel' };
-    case 'practice':
-      return { t: 'practice' };
+    case 'practice': {
+      const d = m['difficulty'];
+      return d === 'training' || d === 'normal' || d === 'real'
+        ? { t: 'practice', difficulty: d }
+        : { t: 'practice' };
+    }
     case 'selectTier':
       return typeof m['tier'] === 'string' && /^usd(1|10|100)$/.test(m['tier'])
         ? { t: 'selectTier', tier: m['tier'] }

@@ -53,7 +53,7 @@ async function fundHot(lam: bigint): Promise<void> {
 async function owePlayer(cents: bigint): Promise<void> {
   const r = await db.query<{ id: bigint }>(
     `INSERT INTO accounts (email, password_hash, display_name, created_ip, age_confirmed_at, age_confirmed_ip)
-     VALUES ($1, 'x', 'p', '127.0.0.1', now(), '127.0.0.1') RETURNING id`,
+     VALUES ($1, 'x', 'p' || substr(md5($1), 1, 10), '127.0.0.1', now(), '127.0.0.1') RETURNING id`,
     [`${randomUUID()}@t.local`],
   );
   await ensurePlayerAccount(db, r.rows[0]!.id);
@@ -178,7 +178,15 @@ describe('owner payouts', () => {
 
 describe('mainnet operator guard', () => {
   it('refuses mainnet without a company name and address', () => {
-    const base = { SOLANA_CLUSTER: 'mainnet', FLAG_MAINNET: 'true', PRICE_SOURCE: 'hermes' };
+    const base = {
+      SOLANA_CLUSTER: 'mainnet',
+      FLAG_MAINNET: 'true',
+      PRICE_SOURCE: 'hermes',
+      MAIL_PROVIDER: 'resend',
+      MAIL_API_KEY: 're_test',
+      MAIL_FROM: 'Snake Arena <no-reply@mail.snake.test>',
+      PUBLIC_BASE_URL: 'https://play.example.com',
+    };
     expect(() => loadConfig(base)).toThrow(/COMPANY_NAME and COMPANY_ADDRESS/);
     expect(() =>
       loadConfig({ ...base, COMPANY_NAME: 'X Ltd', COMPANY_ADDRESS: '1 Street' }),

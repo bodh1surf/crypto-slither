@@ -17,7 +17,20 @@ export type Tx = pg.PoolClient;
 export type Queryable = Db | Tx;
 
 export function createDb(url: string): Db {
-  return new pg.Pool({ connectionString: url, max: 10 });
+  const pool = new pg.Pool({ connectionString: url, max: 10 });
+  // An idle connection dropped by the database (restart, network blip, admin kill) emits
+  // 'error' on the pool. Unhandled, that crashes the whole game server. The pool already
+  // discards the broken client and opens a new one on the next query, so log and carry on.
+  pool.on('error', (err) => {
+    console.error(
+      JSON.stringify({
+        level: 50,
+        msg: 'database connection dropped',
+        err: (err as Error).message,
+      }),
+    );
+  });
+  return pool;
 }
 
 /** Run `fn` in a transaction. SERIALIZABLE by default for money paths; retries serialization failures. */

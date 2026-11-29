@@ -4,14 +4,35 @@
     {
       "name": "server",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "@arena/server", "dev"],
+      "runtimeArgs": [
+        "--filter",
+        "@arena/server",
+        "dev"
+      ],
       "port": 8080
     },
     {
       "name": "client",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "@arena/client", "dev"],
+      "runtimeArgs": [
+        "--filter",
+        "@arena/client",
+        "dev"
+      ],
       "port": 5173
+    },
+    {
+      "name": "client-preview",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--filter",
+        "@arena/client",
+        "preview",
+        "--port",
+        "4173",
+        "--strictPort"
+      ],
+      "port": 4173
     }
   ]
 }

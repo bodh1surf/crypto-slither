@@ -3,6 +3,7 @@
  * No secrets live in the repo; see .env.example for the full list.
  */
 import { z } from 'zod';
+import { isPlaceholderSender, isResendTestSender } from './mail/sender.js';
 
 const COMPANY_NAME_UNSET_DEFAULT = 'Company name not configured';
 const COMPANY_ADDRESS_UNSET_DEFAULT = 'Registered address not configured';
@@ -84,6 +85,30 @@ const schema = z.object({
   WITHDRAW_MAX_CENTS_PER_DAY: z.coerce.bigint().default(100_000n),
   /** Require at least one paid game since the last deposit before withdrawing (anti cycling). */
   WITHDRAW_REQUIRE_PLAY_AFTER_DEPOSIT: bool.default(true),
+  /** Withdraw only to saved addresses confirmed by email and past their hold; pause after a password or 2FA change. */
+  WITHDRAW_SECURITY_HOLDS: bool.default(true),
+  /** A new withdrawal address can be used this many hours after it is added. */
+  WITHDRAW_ADDRESS_HOLD_HOURS: z.coerce.number().int().min(0).max(720).default(24),
+  WITHDRAW_MAX_ADDRESSES: z.coerce.number().int().min(1).max(20).default(5),
+  /** Withdrawals above this need two-factor sign-in turned on. With 2FA on, every withdrawal asks for a code. */
+  WITHDRAW_2FA_ABOVE_CENTS: z.coerce.bigint().default(5000n),
+  /** Withdrawals pause for this long after a password change or reset, or turning 2FA off. */
+  SECURITY_FREEZE_HOURS: z.coerce.number().int().min(0).max(720).default(24),
+  /** Secret: 64 hex characters (32 bytes). Seals 2FA secrets at rest. Required in production. */
+  TOTP_KEY: z
+    .string()
+    .regex(/^[0-9a-fA-F]{64}$/, 'must be 64 hex characters')
+    .optional(),
+
+  // ---- Email (verification, password reset, address confirmations, security alerts) ----
+  /** log = write emails to the server log (development). resend or postmark send for real. */
+  MAIL_PROVIDER: z.enum(['log', 'resend', 'postmark']).default('log'),
+  /** Secret. The provider's API key or server token. */
+  MAIL_API_KEY: z.string().optional(),
+  /** "Name <address>" on your verified sending domain, e.g. Snake Arena <no-reply@mail.yourdomain.com>. */
+  MAIL_FROM: z.string().default('Snake Arena <no-reply@example.com>'),
+  /** Optional: where replies to account emails go (a monitored support inbox). */
+  MAIL_REPLY_TO: z.string().trim().email().optional(),
   MONEY_JOURNAL_DIR: z.string().default('./data/journal'),
   ARENA_STATE_DIR: z.string().default('./data/arena-state'),
 
@@ -136,8 +161,8 @@ const schema = z.object({
 export type Config = z.infer<typeof schema>;
 
 /** Cross-field rules that zod field validators cannot express. */
-const COMPANY_NAME_UNSET = COMPANY_NAME_UNSET_DEFAULT;
-const COMPANY_ADDRESS_UNSET = COMPANY_ADDRESS_UNSET_DEFAULT;
+export const COMPANY_NAME_UNSET = COMPANY_NAME_UNSET_DEFAULT;
+export const COMPANY_ADDRESS_UNSET = COMPANY_ADDRESS_UNSET_DEFAULT;
 
 function crossCheck(c: Config): string[] {
   const errs: string[] = [];
@@ -157,6 +182,18 @@ function crossCheck(c: Config): string[] {
     errs.push('PRICE_SOURCE=fixed is not allowed on mainnet');
   if (c.NODE_ENV === 'production' && c.CORS_ORIGINS === '')
     errs.push('CORS_ORIGINS must be set in production');
+  if (c.NODE_ENV === 'production' && !c.TOTP_KEY) errs.push('TOTP_KEY must be set in production');
+  if (c.MAIL_PROVIDER !== 'log' && !c.MAIL_API_KEY)
+    errs.push(`MAIL_PROVIDER=${c.MAIL_PROVIDER} requires MAIL_API_KEY`);
+  // The placeholder sender would be refused by the provider ("domain is not verified").
+  if (c.MAIL_PROVIDER !== 'log' && isPlaceholderSender(c.MAIL_FROM))
+    errs.push('MAIL_FROM must be an address on your verified sending domain');
+  // Resend's test sender only reaches the Resend account owner, never players.
+  if (c.FLAG_MAINNET && isResendTestSender(c.MAIL_FROM))
+    errs.push('FLAG_MAINNET needs MAIL_FROM on your own verified domain, not resend.dev');
+  // Real money needs real email: verification, resets and address confirmations.
+  if (c.FLAG_MAINNET && (c.MAIL_PROVIDER === 'log' || !c.PUBLIC_BASE_URL))
+    errs.push('FLAG_MAINNET requires a real MAIL_PROVIDER and PUBLIC_BASE_URL');
   return errs;
 }
 

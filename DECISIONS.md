@@ -376,3 +376,280 @@ Deliberately not copied from the competitor: their name and wordmark, colours, h
   - a connection and ping chip on the play card
   - a "How it works" card, whose third step states the fee
   - card headers with dividers and a soft top highlight
+
+## Electric violet theme, phase 1 of the UI upgrade (2026-11-28)
+
+The owner chose purple and asked for a complete UI upgrade. They also asked to copy the competitor's UI exactly in purple. We match the genre's features and structure but keep our own visual design (recolouring a copied layout is still copying), so the competitor is used only as a checklist of features. The plan and its rules are in the session plan file.
+
+- **Styles moved out of `index.html`:** all colours now come from `src/styles/tokens.css`, and canvas drawing reads the same values from `src/theme.ts`.
+  - `src/styles/app.css` holds base, game, panel and modal styles; `src/styles/lobby.css` holds lobby, settings and spectate.
+  - The only literal colours left are the white QR tile and the Google and Discord brand buttons.
+- **Colour meanings:** gold means money only (amounts, the cash-out button). Violet is the action colour, blue marks practice, red the wall and danger.
+- **Logo and icons:** the icon (coiled snake around a gold orb) is now violet and is also the lobby's logo mark and favicon. Theme colour is `#0a0814`.
+- **Dialogs:**
+  - Escape closes them, Tab stays inside, and focus returns to what opened them.
+  - Each has a ✕ button, `role="dialog"` and a blurred violet backdrop.
+- **Small fixes:**
+  - checkboxes sit next to their labels in every dialog
+  - there's a visible focus ring
+  - the legal footer is hidden in game (it sat under the cash-out button)
+- **Phase 2, lobby completion:**
+  - **Total paid to players:** `GET /api/stats/global` returns the sum of net cash-outs (after the fee) from the ledger journal, plus the active player count. It's public and cached for 30 s.
+    - The lobby shows it under the grid and counts up on change (no animation under reduced motion).
+    - It stays hidden while nothing has been paid out, rather than showing $0.00.
+  - **Leaderboard:** amounts are gold (money); the top three get violet rank chips and the leader's row is outlined.
+  - **Discord:** the pill sits in the bottom-right corner.
+- **Phase 3, in-game visuals** (High quality only; Low keeps the old simple drawing):
+  - The wall is an energy barrier: a wide soft glow and a pulsing band around a hard core line.
+  - Pellets have a faint halo. Gold orbs bob gently and have a shaded body and a highlight, so money reads differently from food.
+  - Boosting snakes shed sparks from the tail. Your own death throws a gold and violet burst.
+  - Particles come from a fixed-seed local `Rng`, and are capped at 600.
+  - A soft screen vignette.
+  - The own snake's pupils look where the player is steering.
+  - The camera zooms out smoothly as the snake grows, to at most 0.78×, so the view stays inside the server's interest area.
+- **Phase 4, in-game display:**
+  - **Top ten:** once a second the server sends `{t:'top', rows, rank, of}`: the arena's ten snakes carrying the most (values already show above every snake), plus the player's own rank. Bots are included.
+  - **Kill feed:** `{t:'kill', killer, victim, valueCents}` goes to everyone in the arena when a snake is killed by another (wall deaths aren't announced).
+  - **On screen:** your value, rank and time alive under the minimap; the top ten on the right, with your row highlighted; the kill feed at the top centre, 4 entries that fade after 5 s.
+  - **Short screens:** the stats move to the bottom centre and the top ten is hidden.
+- **Phase 5, screens and dialogs:**
+  - **Death screen:**
+    - It shows time alive, kills and peak value; the `died` message gained `secondsAlive`, `kills` and `peakCents`, and the server tracks each snake's peak.
+    - Its buttons are Play again / Spectate / Lobby.
+  - **Cash-out success:** the net amount counts up in large gold, with a gold burst.
+  - **Skins dialog:** a grid of cards, each with a live preview drawn by the game renderer. Buying needs a second "Confirm $X" click, because it spends balance and can't be undone.
+  - **Withdraw:**
+    - Max, a 0–100% slider over the balance, and Paste for the address.
+    - The amount is parsed as text to integer cents (no float), and the server still validates everything.
+    - A confirmation step states the amount and the shortened address before anything is sent. One `clientKey` per form is kept.
+  - **Leaderboard dialog:** restyled as rows, with amounts in gold.
+  - **Practice tutorial:** three steps (steer, boost, cash out), shown once per browser. The last step states the fee: 10%, capped at $2, or $5 in the $100 game.
+  - **Fee copy:** the client text now names the $10 game, not the old $5 one.
+    - Assumption: the Terms (v1) still say "$1 and $5 arenas". Changing them means publishing Terms v2, which every player re-accepts, so that waits for the legal review rather than being edited in place.
+- **Polish pass after review:**
+  - Pellets use a curated violet/cyan/pink set with fainter halos, instead of a full rainbow.
+  - Classic snakes skip the gold hue band, because gold means money.
+  - In game the header keeps only sound, settings and sign-out; the top list shows five, plus your row when you're 6th–10th.
+  - The minimap has a violet frame and a thin red wall line.
+  - The cash-out label is shorter: "Hold Q · you get $X".
+  - The practice banner is a small pill at the top.
+- **Phase 6, progression:**
+  - **Level rewards:** three new reward-only skins: Amethyst (Lv.3), Aurora (Lv.6) and Nebula (Lv.10).
+    - Ownership is derived from XP when skins are listed, so there's nothing to grant or revoke. They can't be bought, and the buy route returns `locked` below their level. Never random.
+    - Levels and designs are PLACEHOLDERS: owner decision.
+    - Using new skins rather than giving away paid ones keeps cosmetics revenue intact.
+  - **Lobby:** the XP bar shows the next reward, and signed-in players get a "Your stats" card (games, kills, cash-outs). The skins grid shows locked rewards.
+  - **Deferred: public profiles and friends.** Display names aren't unique, so neither a profile URL nor a friend request can name a player unambiguously. They need unique names first (a migration plus a "name taken" error at signup and on rename). Owner decision on whether to require unique names.
+- **Phase 7, sound, mobile, speed:**
+  - **Sounds:** a gold pickup chime (throttled to one every 90 ms) and a kill sound, each with its own switch in Settings. Still synthesized; music waits for the owner's decision.
+  - **Frame rate:** a setting for Match display / 60 / 30. 30 saves battery on laptops and phones.
+  - **Phones held upright:** they can use the lobby, and only the game itself asks for landscape. On narrow screens the lobby is one column, the header drops help, FAQ and the price chip, and the welcome line is hidden.
+  - **Touch:** the controls are hidden while the lobby is open, the boost button is violet, and the lobby tip describes touch controls on touch devices.
+
+## Unique names, profiles and friends (2026-11-28)
+
+The owner chose unique display names, so a name now identifies exactly one player.
+- **Migration 008:**
+  - A unique index on `lower(display_name)`.
+  - Existing duplicates keep the oldest account's name; later ones get `-<id>` appended, kept within 16 characters.
+  - Signup (email or Google) and rename return `name_taken` ("That name is taken. Try another."). Changing only the case of your own name is allowed.
+  - Guests in practice can still type any name: they have no account, and paid games are accounts only.
+- **Public profiles:**
+  - `GET /api/players/:name` returns level, games, kills, cash-outs, net winnings and join date.
+  - Players who hide from the leaderboard get 404, so hiding hides the profile too.
+  - In the lobby, names on the leaderboard and in the friends list open the profile.
+- **Friends:**
+  - A `friendships` table holds one row per pair (pending → accepted). Asking someone who already asked you accepts. Limits: 200 friends and 50 open requests, plus the auth rate limit on requests.
+  - Remove covers decline, cancel and unfriend.
+  - The online dot comes from the live game session (`SessionManager.isConnected`), exposed to account routes through `fastify.isOnline`. The card refreshes every 30 s.
+
+## Clean light theme and real fonts (2026-11-28)
+
+- **Theme:** the owner chose Clean light. It's the default (`<html data-theme="light">`) for the lobby and dialogs.
+  - The arena stays dark. Everything drawn over the game (the in-game display, banners, tutorial, death and spectate panels, and the header during play) keeps the dark tokens.
+  - `?theme=refined|gold|neon` still previews the other options. Screenshots are in `docs/theme-previews/`.
+- **Fonts, self-hosted (no requests to Google):**
+  - Inter 4.1, the variable font (SIL OFL), for text, from the official GitHub release.
+  - Clash Display, the variable font (ITF Free Font License from Fontshare, free for commercial use), for the wordmark, headings and big numbers.
+  - Licences are in `apps/client/public/fonts/`.
+  - Small chips and labels stay in Inter, because the display face sets spaces very tight.
+
+## Brand art, sound and direct messages (2026-11-28)
+
+- **Mascot and art:**
+  - A glossy violet snake coiled around a gold coin embossed with an "S", modelled and rendered procedurally in Blender 5.2 (Cycles, Standard view transform so brand colours are exact).
+  - The script is `tools/blender/mascot.py`. Sources and the `.blend` are in `docs/brand/`.
+  - Outputs:
+    - the lobby logo mark (`/brand/mark-256.png`)
+    - the app icons (the mascot on the light background, with margin for maskable crops)
+    - a 1200×630 share card (`/og.jpg`) with Open Graph and Twitter tags
+  - The `og:image` URL should become absolute once the domain is known.
+- **Sound:** a designed, synthesized set (no audio files).
+  - One master bus with a compressor and a generated reverb, so sounds sit in a space instead of beeping.
+  - Bell-like FM pickup chimes that climb a pentatonic scale on quick streaks, a cash-out arpeggio with shimmer and a low thump, a punchy kill thud, a swept death, a wooden countdown tick, and a soft button tick.
+  - The reverb and noise use a fixed xorshift seed (no `Math.random`).
+- **Direct messages** (the owner chose to add them, in migration 009):
+  - **Who can message:** only accepted friends; 500 characters of plain text; 20 a minute per sender.
+  - **Live notice:** the recipient gets a `{t:'dm', from}` notice on their game socket.
+  - **Block:** stops messages both ways, ends the friendship, and refuses new friend requests either way.
+  - **Reports:** stored for human review (a message can only be reported by its recipient). Nothing happens automatically.
+  - **Warning:** the chat always shows "Never send SOL or share your password".
+- **Database pool:**
+  - An idle connection dropped by the database used to crash the whole game server, because the pool's error event was unhandled. It's now logged, and the pool reconnects.
+  - This was found when a stray process cleanup reset the dev database's connections, and it's now tested.
+
+## Fairness and onboarding (2026-11-28)
+
+- **Spawn shield is back: 1.5 s.**
+  - The owner reversed the earlier parity decision. A new snake can't be killed and can't kill for 1.5 s (`SPAWN_PROTECTION_TICKS`).
+  - Boosting ends the shield early, so it can't be used to attack.
+  - Tested in `arena.test.ts`.
+- **Practice difficulty: Training, Normal and Real-speed.**
+  - The client sends `{t:'practice', difficulty}`. The server scales the practice bot count and skill by `PRACTICE_LEVELS` in `router.ts`:
+    - Training: 40% of the bots at 35% skill.
+    - Normal: 70% of the bots at 70% skill (also the default when no difficulty is sent).
+    - Real-speed: the full configuration.
+  - The level is always shown: on the picker, its note, and the in-game practice banner. Training says plainly that it is easier than real games.
+  - New players start in Training. After three finished Training runs the lobby suggests Normal.
+  - Paid games never have bots; this only changes practice.
+- **Kill replay.**
+  - The client keeps the last 3 seconds of what the player saw, about 20 frames a second, and loops it on the death screen.
+  - It only replays data the client already had, so it reveals nothing new about other players and needs nothing from the server.
+- **Onboarding touches, all honest by design:**
+  - **First death (once per browser):** a tip says the gold spilled for other snakes to collect, and that only what you cash out is yours.
+  - **First practice cash-out:** says nothing is paid, what a real $1 game would have paid after the fee, and that real games against people are harder.
+    - The practice amount is shown muted, never in money gold.
+  - **Floating "+$X"** above the snake on every gold pickup.
+  - **Screen shake:** a short shake on your kill and your death. It's off under reduced motion, as is the rise of the floating amount.
+  - **Touch wording:** the touch cash-out button reads "Hold to cash out" on two short lines, and the tutorial steps describe the on-screen controls. The fee is still stated in the last step.
+- **Declined:** making practice deliberately easy without saying so (a "false sense of security"). Every difficulty is labelled, and the easier one says it is easier.
+
+## Trust pages and account safety (2026-11-28)
+
+- **Trust pages** (`/fees`, `/fair-play`, `/status`) are separate light pages (Vite multi-page: `fees.html`, `fair-play.html`, `status.html`), linked from the lobby footer.
+  - **Fees:** the fee rule, per-game amounts that get your stake back and that make a profit, a calculator and worked examples.
+    - The numbers come from the shared tier table and the same integer rule the server uses.
+    - They show the cap honestly: in the $100 game the fee is $5 on any cash-out of $50 or more, so "stake back" there is $105.00.
+  - **Fair play:** what decides a game, the five random elements from `docs/CHANCE.md`, what we never do, the player rules, and our live reserves and payouts with Solscan links. It says what reserves prove and what they don't.
+  - **Status:** our own live checks (game tick, database, price feed, deposit and withdrawal loops, oldest queued withdrawal) plus incidents written by a person with `pnpm incident`.
+    - It says plainly that it runs on our servers. A third-party status page is still a later option.
+  - **Hosting:** production static hosting must serve `/fees` from `fees.html` (clean URLs). For nginx: `try_files $uri $uri.html $uri/ /index.html`.
+- **The lobby footer was invisible.** It was fixed under the lobby layer, so players never saw the operator name, Terms or payouts. It now ends the lobby's own scroll.
+- **Email** (`MAIL_PROVIDER=log|resend|postmark`):
+  - `log` (the default) writes messages and their links to the server log.
+  - Resend and Postmark are one HTTPS call each, with no SDK. Which provider to use is the owner's choice.
+  - Mainnet refuses to boot without a real provider and `PUBLIC_BASE_URL`.
+  - Sending never blocks or fails a request.
+- **Emailed links:**
+  - They are single-use and expire: verify after 48 h, reset after 30 min, address after 48 h.
+  - Only the sha256 of each link is stored.
+  - Links carry the token in the URL fragment (`/#reset=…`), so it never reaches server logs or Referer headers. The client removes it from the address bar at once.
+  - Each kind of email is capped per account per hour.
+- **Password reset:**
+  - The request answers the same whether or not the email exists.
+  - A reset signs out every device, confirms the email, and pauses withdrawals for `SECURITY_FREEZE_HOURS` (24).
+  - A signed-in password change signs out the other devices and also pauses withdrawals.
+  - Google-only accounts add a first password through the reset link.
+- **Two-factor sign-in (TOTP, RFC 6238):**
+  - It's optional. When it's on, signing in needs a code after the password (or after Google), through a 5-minute, 5-try ticket in an httpOnly cookie.
+  - **Secrets:** sealed at rest with AES-256-GCM under `TOTP_KEY` (required in production).
+  - **Replays:** each code works once, because the last used step is stored.
+  - **Recovery codes:** ten single-use codes, hashed, work for sign-in and for turning 2FA off. They don't work for withdrawals.
+  - **Turning it off:** needs a code, emails the owner, and pauses withdrawals.
+- **Withdrawal safety** (`WITHDRAW_SECURITY_HOLDS`, on by default; checked inside the withdrawal transaction):
+  - Withdrawals go only to saved addresses, at most 5 per account.
+  - A new address needs the emailed confirmation link and can be used `WITHDRAW_ADDRESS_HOLD_HOURS` (24) after it was added.
+  - Confirming an address also confirms the email.
+  - Withdrawals are refused while paused after a password or 2FA change.
+  - With 2FA on, every withdrawal needs a fresh code. Without it, withdrawals over `WITHDRAW_2FA_ABOVE_CENTS` ($50) are refused.
+  - A retry with the same client key returns the original withdrawal without asking for a code again.
+- **Session list:** the device (from the user agent), the sign-in time and a masked IP, with "Sign out everywhere else".
+- **Light theme status colours:** the light theme now has darker success, warning and danger shades, so status text meets WCAG AA on white. Overlays drawn on the arena keep the bright ones.
+- **Terms v2 to-do:** mention the address hold, the pause after security changes and the 2FA rule for large withdrawals. Editing v1 would change its hash, so it waits for v2.
+
+## Email provider: Resend (2026-11-28)
+
+- **The owner chose Resend.** `MAIL_PROVIDER=resend` in production. Postmark stays supported as a fallback, and `log` stays the development default.
+- **The sender follows Resend's documented rules** (checked against resend.com/docs on 28 Nov 2026):
+  - Every request sends a `User-Agent`; Resend refuses requests without one (403).
+  - **Idempotency:** each email gets one `Idempotency-Key`, reused on every retry, so a retry after a timeout cannot send it twice. Keys are kept for 24 hours.
+  - **Retried:** 429 rate limits (after `retry-after`, up to 10 s), 5xx, 409 `concurrent_idempotent_requests` and network errors. At most 3 tries.
+  - **Not retried:** quota 429s (daily or monthly; Resend doesn't queue them) and every other 4xx.
+  - **Postmark has no idempotency key,** so only 429 and 503 ("not accepted") are retried there. A timeout or a 502/504 may hide a delivered email.
+  - A final failure raises an `email_failed` alert, throttled per provider and failure kind. One bad recipient can't hide an outage. Sending still never fails a player's request.
+- **Tags:** each email is tagged with its kind (`verify`, `reset`, `address`, `password_changed`, `two_factor_on`, `two_factor_off`), so the Resend dashboard can filter by type.
+- **Config guards:**
+  - A real provider needs `MAIL_API_KEY` and a `MAIL_FROM` that isn't a placeholder (`example.com`, `.org` or `.net`, subdomains or quoted values included).
+  - Mainnet also refuses Resend's `resend.dev` test sender.
+  - `MAIL_REPLY_TO` is optional (a bare address).
+- **Tools read `apps/server/.env` with Node's own parser** (`node:util` `parseEnv`, the one `--env-file` uses). This applies to `mail:test`, `incident` and `dev:credit`, so quotes and `# comments` behave as they do in the server.
+- **Testing:** `pnpm mail:test <address>` sends one test email with the configured settings. Before a domain is verified, `onboarding@resend.dev` delivers only to the Resend account's own address.
+- **Owner setup steps** are in `docs/EMAIL_SETUP.md`:
+  - send from a subdomain
+  - choose the region when adding the domain
+  - add the DKIM, SPF and MX records, then DMARC starting at `p=none`
+  - use a sending-only key restricted to the domain
+- **Plan:** the Free plan stops at 100 emails a day (and 3,000 a month), which a launch day can exceed. Move to Pro ($20 a month, 50,000 emails, no daily limit) before launch.
+- **Not built (ask first):** bounce and complaint webhooks (`email.bounced`, `email.complained`).
+
+## TikTok: free practice mode only, and our first three videos (2026-11-29)
+
+- **The rules (researched 29 Nov 2026 from TikTok's own policy pages):** TikTok treats a real-money skill game as gambling-like "rewarded gaming". Our deposits are in SOL, so crypto rules apply too, and paid creator posts for it count as restricted "real money games" content.
+  - **Normal posts that show or promote gambling** are 18+ only and kept off the For You feed. Links or codes to it can get videos removed.
+  - **Paid ads** need TikTok sales-rep permission, certification and licences, in about 20 markets only.
+- **Decision: TikTok shows the free practice game only.**
+  - On screen: no money, SOL, wallet, cash-out or fee, and "Practice mode vs bots" whenever the snakes are bots.
+  - Disclosure is turned on, and only adults appear on camera.
+  - No link in bio for now, no codes or giveaways, and no paid ads until a lawyer and a TikTok rep have answered the open questions in `docs/marketing/TIKTOK_PLAYBOOK.md`.
+- **Coin-free mascot for social:** the brand mark's gold "S" coin is money imagery, so social videos use a variant where the snake coils around a glowing teal food pellet (`docs/brand/mascot-mark-nocoin.png`).
+- **Development-only clip recorder** (`?capture=SECONDS`, `apps/client/src/dev/`):
+  - **What it does:** starts practice, steers with a simple autopilot (or not, with `pilot=0`), and records the arena canvas as H.264 MP4 through MediaRecorder. It also saves a 250 ms timeline (alive, size, nearby snakes, boosting) to find the action.
+  - **What it hides:** the renderer's new `showValues` switch hides dollar labels and the floating "+$" amounts, and our snake is labelled "you".
+  - **Where clips go:** a Vite dev-server middleware saves uploads to `data/captures/`. It accepts uploads from this machine only, up to 400 MB.
+  - **Production builds:** none of this ships. It's behind `import.meta.env.DEV`, and the plugin applies to `serve` only.
+- **Editing pipeline** (`tools/marketing/`): Pillow draws the overlays in the game's own fonts, numpy synthesises our own music and sounds (no licensed tracks), and Blender's sequencer assembles and encodes 1080x1920 H.264/AAC.
+  - **Real speed:** clips recorded below 30 fps (the browser drops frames when the machine is busy) are retimed so gameplay always plays at real speed.
+  - **Output:** the three videos are in `docs/marketing/videos/`.
+
+## Security headers (2026-11-29)
+
+- **API server:** every response now carries `nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. It only serves JSON and redirects, so nothing needs to load from it. HSTS is sent in production. Tested.
+- **Static site:** headers live in `apps/client/public/_headers` (Cloudflare Pages and Netlify read it).
+  - The content policy: scripts and fonts from our own origin only, `'unsafe-inline'` for styles only, `connect-src 'self' wss:` for the API and game socket, and no framing.
+  - Also set: nosniff, `strict-origin-when-cross-origin`, a Permissions-Policy turning off camera, microphone, location and payment, and HSTS.
+  - `vite preview` serves the build with the same headers. The game, sign-in, socket and `/fees` were checked under the policy with no violations.
+- **Other hosts** (such as nginx) are covered in `docs/DEPLOY_HEADERS.md`.
+
+## Polish pass: the plan's tiny fixes (2026-11-29)
+
+Items from `docs/IMPROVEMENT_PLAN.md` section 13 that didn't need the owner's input:
+
+- **Money format:** `formatUsd` adds thousands separators (`$2,572.79`). The new `formatSolShort` shows at most 4 decimals ("0.0066 SOL", "<0.0001 SOL") on the wallet card. `formatSol` still keeps every lamport for receipts. Tested.
+- **Copy:**
+  - "cash-out" is the noun and "cash out" the verb everywhere players read. The Terms are frozen at v1.
+  - "Practice for free" and "Skins" replace the longer labels.
+  - The signup name field says "Player name (shown to others)", so people know it's public.
+  - **The deposit fee line** now states the real break-even amounts ($1.11, $11.11, $105.00). The old "stake ÷ 0.9" was wrong for the capped $100 game.
+  - **The "how it works" line** mentions the cap.
+  - **The Fair play page** no longer says random parts never decide who gets paid: an equal head-on picks the survivor.
+- **Footer:** the operator line is left out until `COMPANY_NAME` and `COMPANY_ADDRESS` are set (`/api/trust` returns null) instead of showing a placeholder.
+- **Lobby:**
+  - The player-count chip appears from 100 players.
+  - Your own leaderboard row is highlighted.
+  - The roaming lobby snakes use only on-theme skins (no Toxic green, no money gold).
+- **Tab title** follows the state: lobby, "Practice · Snake Arena", "$1 game · Snake Arena", "Watching · Snake Arena".
+- **Minimap:** remembers whether it was open.
+- **Reconnect:**
+  - **Backoff and jitter:** waits about 1.5 s, 3 s, 5 s, then 10 s, each varied by ±25% so one restart doesn't cause retry waves. It resets only on a real session (welcome), not just an open socket.
+  - **Visible notice:** a countdown and a real "Retry now" button, above the lobby, readable in both themes.
+  - **Sign-in and sign-out** reconnect quietly.
+- **Copy safety:** a missing copy key now falls back to a generic message instead of throwing inside the socket handler. The `practice_unavailable` rejection had no text and crashed the handler.
+- **Site files:** a branded `404.html` (static hosts serve it for unknown paths), and `robots.txt` (the API isn't crawled; the sitemap waits for the domain).
+- **Clean-up:** the first lobby's unused styles and five unused copy keys are gone. Month names and digit grouping use English, to match the page.
+- **Still to do** (owner input or bigger changes):
+  - US or UK spelling throughout
+  - hiding unopened tiers or a "bigger games coming" line
+  - Terms v2
+  - the tabbed lobby card and settings tabs
+  - removing the duplicate header wallet controls
+  - your rank when you're outside the top 20

@@ -9,6 +9,7 @@ import {
   WALL_CONTRACT_TICKS,
   createBody,
   decodeMinimap,
+  xpForLevel,
   type ServerControl,
 } from '@arena/shared';
 import { buySkin, equipSkin, equippedSkin, ownedSkins } from '../src/auth/cosmetics.js';
@@ -108,6 +109,21 @@ describe('practice routing', () => {
   }
   const last = <T extends ServerControl['t']>(c: FakeConn, t: T) => c.last(t);
 
+  it('practice difficulty sets the bot count, and the player is told which one it is', () => {
+    const botsFor = (difficulty?: 'training' | 'normal' | 'real') => {
+      const { router, join } = setup();
+      const a = join();
+      router.control(a.player, difficulty ? { t: 'practice', difficulty } : { t: 'practice' });
+      const sessions = (router as unknown as { sessions: Map<unknown, { bots: unknown[] }> })
+        .sessions;
+      return { bots: sessions.get(a.player)?.bots.length, arena: last(a.conn, 'arena') };
+    };
+    expect(botsFor('training')).toMatchObject({ bots: 3, arena: { difficulty: 'training' } });
+    expect(botsFor('normal').bots).toBe(4); // 70% of 6
+    expect(botsFor('real').bots).toBe(6);
+    expect(botsFor().arena?.difficulty).toBe('normal'); // the default
+  });
+
   it('is refused while the flag is off', () => {
     const { router, join } = setup(false);
     const a = join();
@@ -184,7 +200,7 @@ describe('cosmetics shop', () => {
   async function account(fund: bigint): Promise<bigint> {
     const r = await db.query<{ id: bigint }>(
       `INSERT INTO accounts (email, password_hash, display_name, created_ip, age_confirmed_at, age_confirmed_ip)
-       VALUES ($1, 'x', 'p', '127.0.0.1', now(), '127.0.0.1') RETURNING id`,
+       VALUES ($1, 'x', 'p' || substr(md5($1), 1, 10), '127.0.0.1', now(), '127.0.0.1') RETURNING id`,
       [`${randomUUID()}@t.local`],
     );
     const id = r.rows[0]!.id;
@@ -230,6 +246,22 @@ describe('cosmetics shop', () => {
     expect(await buySkin(db, a, paidSkin.id, silentLog)).toEqual({ ok: true, alreadyOwned: true });
     expect(await equipSkin(db, a, paidSkin.id)).toBe(true);
     expect(await equippedSkin(db, a)).toBe(paidSkin.id);
+  });
+
+  it('level rewards unlock from their level, are never sold, and need no grant', async () => {
+    const reward = SKINS.find((s) => s.unlockLevel !== undefined)!;
+    const a = await account(10_000n);
+    expect(await ownedSkins(db, a)).not.toContain(reward.id);
+    expect(await buySkin(db, a, reward.id, silentLog)).toEqual({ ok: false, error: 'locked' });
+    expect(await equipSkin(db, a, reward.id)).toBe(false);
+    expect(await playerBalanceCents(db, a)).toBe(10_000n); // nothing was charged
+    await db.query('UPDATE accounts SET xp = $2 WHERE id = $1', [
+      a.toString(),
+      xpForLevel(reward.unlockLevel!),
+    ]);
+    expect(await ownedSkins(db, a)).toContain(reward.id);
+    expect(await equipSkin(db, a, reward.id)).toBe(true);
+    expect(await equippedSkin(db, a)).toBe(reward.id);
   });
 
   it('rejects unknown skins', async () => {

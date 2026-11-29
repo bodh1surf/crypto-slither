@@ -170,6 +170,21 @@ describe('websocket server', () => {
   });
 });
 
+describe('security headers', () => {
+  it('every response says nosniff, no referrer, no framing, and allows no content', async () => {
+    await start();
+    const r = await app!.fastify.inject({ url: '/health' });
+    expect(r.headers['x-content-type-options']).toBe('nosniff');
+    expect(r.headers['referrer-policy']).toBe('no-referrer');
+    expect(r.headers['x-frame-options']).toBe('DENY');
+    expect(r.headers['content-security-policy']).toBe("default-src 'none'; frame-ancestors 'none'");
+    // HSTS only in production (behind TLS); tests run as 'test'.
+    expect(r.headers['strict-transport-security']).toBeUndefined();
+    const missing = await app!.fastify.inject({ url: '/no-such-route' });
+    expect(missing.headers['x-content-type-options']).toBe('nosniff');
+  });
+});
+
 describe('config', () => {
   it('rejects invalid env', () => {
     expect(() => loadConfig({ PORT: 'nope' })).toThrow(/PORT/);

@@ -32,6 +32,32 @@ function setup(n: number, seed = 1) {
   return { arena, sessions, ps };
 }
 
+describe('spawn shield', () => {
+  it('lasts 1.5 s and makes the snake intangible', () => {
+    const { arena, ps } = setup(2);
+    const [a, b] = ps as [(typeof ps)[0], (typeof ps)[0]];
+    place(arena, b.snake, 200, 0, 0);
+    b.snake.protectedUntil = arena.tickNo + SPAWN_PROTECTION_TICKS;
+    place(arena, a.snake, 100, 30, -Math.PI / 2);
+    arena.tick();
+    arena.tick();
+    // b is intangible, so a passes through.
+    expect(arena.snakes.has(a.snake.id)).toBe(true);
+    expect(SPAWN_PROTECTION_TICKS).toBe(30);
+  });
+
+  it('a freshly spawned snake is shielded, and boosting ends it early', () => {
+    const { arena, sessions } = makeArena(4);
+    const p = joinPlayer(arena, sessions);
+    const sn = arena.spawn(p.player);
+    expect(arena.isProtected(sn)).toBe(true);
+    sn.motion.mass = 500; // long enough to boost (a brand-new snake is too short)
+    arena.input(p.player, { seq: 1, angle: sn.motion.angle, boost: true });
+    arena.tick();
+    expect(arena.isProtected(sn)).toBe(false);
+  });
+});
+
 describe('collision', () => {
   it('head into another body kills the attacker and credits the body owner', () => {
     const { arena, ps } = setup(2);
@@ -99,14 +125,6 @@ describe('collision', () => {
     arena.tick();
     expect(a.conn.last('died')?.reason).toBe('wall');
     expect(arena.snakes.has(b.snake.id)).toBe(true);
-  });
-});
-
-describe('spawn protection', () => {
-  it('is gone: a new snake is vulnerable immediately', () => {
-    const { arena, ps } = setup(1);
-    expect(SPAWN_PROTECTION_TICKS).toBe(0);
-    expect(arena.isProtected(ps[0]!.snake)).toBe(false);
   });
 });
 
@@ -313,5 +331,59 @@ describe('spectate', () => {
     const before = a.conn.json.length;
     arena.tick();
     expect(a.conn.json.slice(before).some((m) => m.t === 'spectating')).toBe(false);
+  });
+});
+
+describe('in-game display', () => {
+  it('sends the top ten by value once a second, with each player own rank', () => {
+    const { arena, ps } = setup(3);
+    const [a, b, c] = ps as [(typeof ps)[0], (typeof ps)[0], (typeof ps)[0]];
+    place(arena, a.snake, -400, 0, 0);
+    place(arena, b.snake, 0, 300, 0);
+    place(arena, c.snake, 400, -300, 0);
+    a.snake.value = 300n as typeof a.snake.value;
+    b.snake.value = 900n as typeof b.snake.value;
+    c.snake.value = 500n as typeof c.snake.value;
+    for (let i = 0; i < 20; i++) arena.tick();
+    const top = a.conn.last('top');
+    expect(top?.rows.map((r) => r.name)).toEqual(['p1', 'p2', 'p0']);
+    expect(top?.rows[0]?.valueCents).toBe('900');
+    expect(top).toMatchObject({ rank: 3, of: 3 });
+    expect(b.conn.last('top')?.rank).toBe(1);
+  });
+
+  it('announces kills to everyone in the arena, with what the victim carried', () => {
+    const { arena, ps } = setup(3);
+    const [a, b, watcher] = ps as [(typeof ps)[0], (typeof ps)[0], (typeof ps)[0]];
+    place(arena, watcher.snake, -900, -900, 0);
+    place(arena, b.snake, 200, 0, 0);
+    place(arena, a.snake, 100, 30, -Math.PI / 2); // a runs into b's body
+    arena.tick();
+    arena.tick();
+    expect(watcher.conn.last('kill')).toEqual({
+      t: 'kill',
+      killer: 'p1',
+      victim: 'p0',
+      valueCents: PLAY_VALUE_CENTS.toString(),
+    });
+  });
+});
+
+describe('death screen', () => {
+  it('reports how long the snake lived, its kills and the most it carried', () => {
+    const { arena, ps } = setup(2);
+    const [a, b] = ps as [(typeof ps)[0], (typeof ps)[0]];
+    place(arena, b.snake, 200, 0, 0);
+    place(arena, a.snake, -300, -400, Math.PI); // well away from b, heading away
+    a.snake.kills = 2;
+    a.snake.peak = 750n as typeof a.snake.peak; // it once carried more than it does now
+    for (let i = 0; i < 40; i++) arena.tick(); // 2 s alive, then put it onto b's body
+    place(arena, b.snake, 200, 0, 0);
+    place(arena, a.snake, 100, 30, -Math.PI / 2);
+    arena.tick();
+    arena.tick();
+    const died = a.conn.last('died');
+    expect(died).toMatchObject({ reason: 'body', kills: 2, peakCents: '750' });
+    expect(died?.secondsAlive).toBeGreaterThanOrEqual(2);
   });
 });

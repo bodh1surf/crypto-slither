@@ -7,10 +7,12 @@ import {
   cents,
   centsToLamportsFloor,
   formatSol,
+  formatSolShort,
   formatUsd,
   lamports,
   levelOf,
   microUsdPerSol,
+  nextLevelReward,
   skinById,
 } from '@arena/shared';
 import { t } from './copy/index.js';
@@ -19,7 +21,9 @@ import { savedControlMode } from './touch.js';
 import { Renderer } from './render.js';
 import { icon, type IconName } from './icons.js';
 import { previewVolume } from './audio.js';
-import { getSettings, updateSettings, type Quality } from './settings.js';
+import { getSettings, updateSettings, type FpsCap, type Quality } from './settings.js';
+import { api, el } from './dom.js';
+import { SecurityUi, addressStatus, short, type SecuritySummary } from './security.js';
 
 interface Me {
   accountId: string;
@@ -27,6 +31,9 @@ interface Me {
   balanceCents: string;
   needsTermsAcceptance: boolean;
   xp: number;
+  gamesPlayed: number;
+  kills: number;
+  cashouts: number;
   showOnLeaderboard: boolean;
 }
 
@@ -47,31 +54,6 @@ interface DepositInfo {
   solanaPayUri: string;
 }
 
-async function api<T>(
-  path: string,
-  init?: { method?: string; body?: unknown },
-): Promise<{ ok: boolean; status: number; data: T }> {
-  const res = await fetch(path, {
-    method: init?.method ?? 'GET',
-    credentials: 'same-origin',
-    headers: init?.body !== undefined ? { 'content-type': 'application/json' } : {},
-    ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-  });
-  const data = (await res.json().catch(() => ({}))) as T;
-  return { ok: res.ok, status: res.status, data };
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  props: Partial<HTMLElementTagNameMap[K]> & { className?: string } = {},
-  ...children: (Node | string)[]
-): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  Object.assign(e, props);
-  for (const c of children) e.append(c);
-  return e;
-}
-
 /** Facebook, Instagram, TikTok and other in-app browsers break wallet deep links. */
 export function isInAppBrowser(ua = navigator.userAgent): boolean {
   return /FBAN|FBAV|Instagram|TikTok|BytedanceWebview|musical_ly/i.test(ua);
@@ -87,13 +69,24 @@ export class AccountUi {
   private readonly modal = el('div', { className: 'modal', hidden: true });
   /** Called when sign-in state changes so the game socket can reconnect with the new identity. */
   onIdentityChange: () => void = () => {};
+  private readonly security = new SecurityUi({
+    open: (...n) => this.open(...n),
+    close: () => this.close(),
+    refresh: () => this.refresh(),
+    identityChanged: () => this.onIdentityChange(),
+    showSignIn: () => void this.showAuth('login'),
+  });
 
   constructor(private readonly moneyEnabled: boolean) {
     document.body.append(this.bar, this.modal);
     this.modal.addEventListener('click', (e) => {
       if (e.target === this.modal) this.close();
     });
+    window.addEventListener('keydown', (e) => this.trapKeys(e));
+    // An emailed link pasted into a tab that already has the game open is only a hash change.
+    window.addEventListener('hashchange', () => void this.handleLinks());
     void this.renderFooter();
+    if (moneyEnabled) this.startGlobalWinnings();
   }
 
   async refresh(): Promise<void> {
@@ -187,6 +180,7 @@ export class AccountUi {
         textContent: t('wallet'),
         onclick: () => void this.showWallet(),
       }),
+      this.iconButton('shield', t('security'), () => void this.security.show()),
       this.iconButton('logout', t('signOut'), () => {
         void (async () => {
           await api('/api/auth/logout', { method: 'POST', body: {} });
@@ -229,6 +223,15 @@ export class AccountUi {
       quality.append(el('option', { value: v, textContent: label, selected: v === s.quality }));
     }
     quality.onchange = () => updateSettings({ quality: quality.value as Quality });
+    const fps = el('select', { ariaLabel: t('fpsCap') });
+    for (const [v, label] of [
+      [0, t('fpsAuto')],
+      [60, '60'],
+      [30, t('fps30')],
+    ] as const) {
+      fps.append(el('option', { value: String(v), textContent: label, selected: v === s.fpsCap }));
+    }
+    fps.onchange = () => updateSettings({ fpsCap: Number(fps.value) as FpsCap });
     const mode = savedControlMode();
     const controls = el('select', { ariaLabel: t('controls') });
     for (const [v, label] of [
@@ -252,8 +255,11 @@ export class AccountUi {
         check(t('soundCashout'), s.sounds.cashout, sound('cashout')),
         check(t('soundDeath'), s.sounds.death, sound('death')),
         check(t('soundCountdown'), s.sounds.countdown, sound('countdown')),
+        check(t('soundPickup'), s.sounds.pickup, sound('pickup')),
+        check(t('soundKill'), s.sounds.kill, sound('kill')),
         el('h3', { textContent: t('graphics') }),
         el('label', { className: 'setting-row' }, `${t('quality')} `, quality),
+        el('label', { className: 'setting-row' }, `${t('fpsCap')} `, fps),
         check(t('showStats'), s.showStats, (v) => updateSettings({ showStats: v })),
         el('h3', { textContent: t('controls') }),
         el('label', { className: 'setting-row' }, `${t('controls')} `, controls),
@@ -262,23 +268,101 @@ export class AccountUi {
     );
   }
 
+  /** "Total paid to players" under the lobby grid: polled every 30 s, counts up on change. */
+  private startGlobalWinnings(): void {
+    const box = document.getElementById('globalWinnings');
+    if (!box) return;
+    const amount = el('span', { className: 'amount' });
+    box.replaceChildren(
+      el('span', { className: 'label', textContent: t('globalWinnings') }),
+      amount,
+    );
+    let shown = 0n;
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const load = async (): Promise<void> => {
+      const r = await api<{ playerWinningsCents: string }>('/api/stats/global');
+      if (!r.ok) return;
+      const target = BigInt(r.data.playerWinningsCents);
+      if (target === 0n) return; // nothing paid out yet: show nothing rather than $0.00
+      box.hidden = false;
+      if (still || target <= shown) {
+        shown = target;
+        amount.textContent = formatUsd(cents(target));
+        return;
+      }
+      // Count up over 0.8 s (display only; integer cents throughout).
+      const from = shown;
+      const start = performance.now();
+      const tick = (now: number): void => {
+        const k = Math.min(1, (now - start) / 800);
+        const eased = 1 - (1 - k) ** 3;
+        const v = from + ((target - from) * BigInt(Math.round(eased * 1000))) / 1000n;
+        amount.textContent = formatUsd(cents(v));
+        if (k < 1) requestAnimationFrame(tick);
+      };
+      shown = target;
+      requestAnimationFrame(tick);
+    };
+    void load();
+    window.setInterval(() => void load(), 30_000);
+  }
+
+  private opener: HTMLElement | null = null;
+
+  /** Show a dialog: Escape or the X closes it, Tab stays inside, focus returns to the opener. */
   private open(...content: Node[]): void {
     const box = el('div', { className: 'panel modal-box' });
-    box.append(
-      ...content,
-      el('button', {
-        className: 'link close',
-        textContent: t('close'),
-        onclick: () => this.close(),
-      }),
-    );
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    const x = el('button', {
+      className: 'icon-btn modal-x',
+      ariaLabel: t('close'),
+      title: t('close'),
+    });
+    x.textContent = '✕';
+    x.onclick = () => this.close();
+    box.append(x, ...content);
+    if (this.modal.hidden && document.activeElement instanceof HTMLElement) {
+      this.opener = document.activeElement;
+    }
     this.modal.replaceChildren(box);
     this.modal.hidden = false;
+    const first = box.querySelector<HTMLElement>(
+      'input:not([type=hidden]), select, textarea, button:not(.modal-x)',
+    );
+    (first ?? x).focus();
   }
 
   close(): void {
     this.modal.hidden = true;
     this.modal.replaceChildren();
+    this.opener?.focus();
+    this.opener = null;
+  }
+
+  private trapKeys(e: KeyboardEvent): void {
+    if (this.modal.hidden) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      this.close();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const items = [
+      ...this.modal.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select, textarea',
+      ),
+    ].filter((n) => n.offsetParent !== null);
+    if (items.length === 0) return;
+    const firstItem = items[0] as HTMLElement;
+    const lastItem = items[items.length - 1] as HTMLElement;
+    if (e.shiftKey && document.activeElement === firstItem) {
+      e.preventDefault();
+      lastItem.focus();
+    } else if (!e.shiftKey && document.activeElement === lastItem) {
+      e.preventDefault();
+      firstItem.focus();
+    }
   }
 
   private async loadTerms(): Promise<Terms> {
@@ -339,6 +423,16 @@ export class AccountUi {
         textContent: mode === 'signup' ? t('createAccount') : t('signIn'),
       }),
     );
+    if (mode === 'login') {
+      form.append(
+        el('button', {
+          type: 'button',
+          className: 'link',
+          textContent: t('forgotPassword'),
+          onclick: () => this.security.forgotPassword(email.value),
+        }),
+      );
+    }
     form.append(
       el('button', {
         type: 'button',
@@ -350,7 +444,7 @@ export class AccountUi {
     form.onsubmit = async (e) => {
       e.preventDefault();
       err.textContent = '';
-      let r: { ok: boolean; data: { message?: string; error?: string } };
+      let r: { ok: boolean; data: { message?: string; error?: string; needs2fa?: boolean } };
       if (mode === 'signup') {
         const terms = await this.loadTerms();
         r = await api('/api/auth/signup', {
@@ -375,11 +469,25 @@ export class AccountUi {
         err.textContent = r.data.message ?? r.data.error ?? 'Something went wrong.';
         return;
       }
+      if (r.data.needs2fa) {
+        this.security.twoFactorPrompt();
+        return;
+      }
       this.close();
       await this.refresh();
       this.onIdentityChange();
     };
     this.open(form);
+  }
+
+  /** Links from our emails (#verify=, #reset=, #address=), the Google 2FA step, and #terms. */
+  async handleLinks(): Promise<void> {
+    if (location.hash === '#terms') {
+      history.replaceState(null, '', location.pathname + location.search);
+      await this.showTerms(false);
+      return;
+    }
+    await this.security.handleLinks();
   }
 
   private async showTerms(requireAcceptance: boolean): Promise<void> {
@@ -514,49 +622,203 @@ export class AccountUi {
 
   private async withdrawSection(): Promise<Node[]> {
     const amount = el('input', { placeholder: t('withdrawAmount'), inputMode: 'decimal' });
-    const address = el('input', {
-      placeholder: t('withdrawAddress'),
-      autocomplete: 'off',
-      spellcheck: false,
-    });
     const msg = el('p', { className: 'muted' });
+    // Account safety: saved addresses only, a 2FA code when it is on, and the pause after changes.
+    const sec = await api<SecuritySummary>('/api/security');
+    const s = sec.ok ? sec.data : null;
+    const holds = s?.securityHolds === true;
+    // Amount helpers: a slider over the balance and MAX (display only; the server checks).
+    const balance = BigInt(this.me?.balanceCents ?? '0');
+    const show = (c: bigint): string =>
+      `${(c / 100n).toString()}.${(c % 100n).toString().padStart(2, '0')}`;
+    const slider = el('input', {
+      type: 'range',
+      min: '0',
+      max: '100',
+      step: '1',
+      value: '0',
+      ariaLabel: t('withdrawAmount'),
+    });
+    const pct = el('span', { className: 'muted', textContent: '0%' });
+    slider.oninput = () => {
+      amount.value = show((balance * BigInt(slider.value)) / 100n);
+      pct.textContent = `${slider.value}%`;
+      resetConfirm();
+    };
+    const maxBtn = el('button', {
+      type: 'button',
+      className: 'secondary small',
+      textContent: t('max'),
+      onclick: () => {
+        amount.value = show(balance);
+        slider.value = '100';
+        pct.textContent = '100%';
+        resetConfirm();
+      },
+    });
+
+    // Where the money goes: a saved, ready address (with holds on), else a typed address.
+    let destination: () => string;
+    const destNodes: Node[] = [];
+    let blocked = false;
+    if (holds && s) {
+      const ready = s.addresses.filter((a) => a.status === 'ready');
+      const select = el('select', { ariaLabel: t('wdSendTo') });
+      for (const a of s.addresses) {
+        const name = a.label ? `${a.label} · ${short(a.address)}` : short(a.address);
+        select.append(
+          el('option', {
+            value: a.address,
+            disabled: a.status !== 'ready',
+            textContent: a.status === 'ready' ? name : `${name} · ${addressStatus(a)}`,
+          }),
+        );
+      }
+      if (ready[0]) select.value = ready[0].address;
+      select.onchange = () => resetConfirm();
+      destination = () => select.value;
+      if (!s.emailVerified)
+        destNodes.push(
+          el('p', { className: 'muted', textContent: t('verifyBanner', { email: s.email }) }),
+        );
+      if (s.withdrawalsFrozenUntil) {
+        blocked = true;
+        destNodes.push(
+          el('p', {
+            className: 'notice-box',
+            textContent: t('secFrozen', {
+              when: new Date(s.withdrawalsFrozenUntil).toLocaleString(),
+            }),
+          }),
+        );
+      }
+      if (ready.length === 0) {
+        blocked = true;
+        // Say what is actually in the way: no address yet, the email link, or the hold.
+        const held = s.addresses
+          .filter((a) => a.status === 'on_hold')
+          .sort((a, b) => a.usableAfter.localeCompare(b.usableAfter))[0];
+        const text = held
+          ? t('wdWaitHold', { when: new Date(held.usableAfter).toLocaleString() })
+          : s.addresses.length > 0
+            ? t('wdWaitEmail')
+            : t('wdNoAddress', { hours: String(s.addressHoldHours) });
+        destNodes.push(el('p', { className: 'notice-box', textContent: text }));
+      }
+      if (s.addresses.length > 0)
+        destNodes.push(el('label', { className: 'setting-row' }, `${t('wdSendTo')} `, select));
+      destNodes.push(
+        el('button', {
+          type: 'button',
+          className: 'link',
+          textContent: t('wdManage'),
+          onclick: () => void this.security.show('addresses'),
+        }),
+      );
+    } else {
+      const address = el('input', {
+        placeholder: t('withdrawAddress'),
+        autocomplete: 'off',
+        spellcheck: false,
+      });
+      const pasteBtn = el('button', {
+        type: 'button',
+        className: 'secondary small',
+        textContent: t('paste'),
+        onclick: async () => {
+          try {
+            address.value = (await navigator.clipboard.readText()).trim();
+            resetConfirm();
+          } catch {
+            msg.textContent = t('pasteFailed');
+          }
+        },
+      });
+      address.oninput = () => resetConfirm();
+      destination = () => address.value.trim();
+      destNodes.push(el('div', { className: 'amount-row' }, address, pasteBtn));
+    }
+    const code =
+      holds && s?.twoFactor
+        ? el('input', {
+            placeholder: t('wdCode'),
+            inputMode: 'numeric',
+            autocomplete: 'one-time-code',
+            maxLength: 8,
+          })
+        : null;
+
+    let confirming = false;
+    const resetConfirm = (): void => {
+      if (!confirming) return;
+      confirming = false;
+      submit.textContent = t('withdrawButton');
+    };
+    amount.oninput = resetConfirm;
+    /** "12.34" -> 1234n; null when not a positive amount with at most 2 decimals. */
+    const toCents = (v: string): bigint | null => {
+      const m = /^(\d{1,10})(?:\.(\d{1,2}))?$/.exec(v.trim());
+      if (!m) return null;
+      const c = BigInt(m[1] as string) * 100n + BigInt((m[2] ?? '').padEnd(2, '0') || '0');
+      return c > 0n ? c : null;
+    };
     // One key per form: a double click or a retry after a network error cannot pay twice.
     let clientKey = crypto.randomUUID();
     const submit = el('button', {
       type: 'submit',
       className: 'primary',
       textContent: t('withdrawButton'),
+      disabled: blocked,
     });
     const form = el(
       'form',
       { className: 'stack withdraw' },
       el('h3', { textContent: t('withdrawTitle') }),
-      amount,
-      address,
+      el('div', { className: 'amount-row' }, amount, maxBtn),
+      el('div', { className: 'slider-row' }, slider, pct),
+      ...destNodes,
+      ...(code ? [code] : []),
       submit,
       el('p', { className: 'fee-line', textContent: t('withdrawNote') }),
       msg,
     );
     form.onsubmit = async (e) => {
       e.preventDefault();
-      const c = Math.round(Number(amount.value) * 100);
-      if (!Number.isInteger(c) || c <= 0) {
+      const c = toCents(amount.value);
+      if (c === null) {
         msg.textContent = t('wd_invalid_amount');
         return;
       }
+      const to = destination();
+      if (!confirming) {
+        // Sending is final: show exactly what will happen, then ask for a second click.
+        confirming = true;
+        submit.textContent = t('withdrawConfirm');
+        msg.textContent = t('withdrawConfirmMsg', { amount: formatUsd(cents(c)), to: short(to) });
+        return;
+      }
+      confirming = false;
+      submit.textContent = t('withdrawButton');
       submit.disabled = true;
       const r = await api<{ error?: string }>('/api/wallet/withdraw', {
         method: 'POST',
-        body: { amountCents: String(c), toAddress: address.value.trim(), clientKey },
+        body: {
+          amountCents: c.toString(),
+          toAddress: to,
+          clientKey,
+          ...(code ? { code: code.value.trim() } : {}),
+        },
       });
       submit.disabled = false;
       if (!r.ok) {
         msg.textContent = t(`wd_${r.data.error ?? 'invalid_key'}` as CopyKey);
+        if (code && (r.data.error === 'bad_code' || r.data.error === 'code_required')) code.focus();
         return;
       }
       msg.textContent = t('withdrawQueued');
       clientKey = crypto.randomUUID();
       amount.value = '';
+      if (code) code.value = '';
       await this.refresh();
     };
     const hist =
@@ -600,11 +862,18 @@ export class AccountUi {
       table.append(
         el(
           'tr',
-          {},
+          { className: row.name === this.me?.displayName ? 'me' : '' },
           el('td', { className: 'rank', textContent: String(row.rank) }),
-          el('td', {
-            textContent: `${row.name} · ${t('levelShort', { level: String(levelOf(row.xp).level) })}`,
-          }),
+          el(
+            'td',
+            {},
+            el('button', {
+              className: 'link',
+              textContent: row.name,
+              onclick: () => void this.showProfile(row.name),
+            }),
+            ` · ${t('levelShort', { level: String(levelOf(row.xp).level) })}`,
+          ),
           el('td', {
             className: 'money',
             textContent: formatUsd(cents(BigInt(row.winningsCents))),
@@ -652,6 +921,20 @@ export class AccountUi {
           el('span', { textContent: t('levelShort', { level: String(lv.level + 1) }) }),
         ),
         el('div', { className: 'track' }, fill),
+        ...((): HTMLElement[] => {
+          const next = nextLevelReward(lv.level);
+          return next
+            ? [
+                el('div', {
+                  className: 'next-reward',
+                  textContent: t('nextReward', {
+                    level: String(next.unlockLevel),
+                    reward: next.name,
+                  }),
+                }),
+              ]
+            : [];
+        })(),
       ),
     );
 
@@ -664,20 +947,27 @@ export class AccountUi {
         'h2',
         { className: 'card-title' },
         el('span', { className: 'ct' }, icon('trophy'), t('leaderboard')),
-        el('span', {
-          className: 'chip',
-          textContent:
-            players === 1 ? t('playerOne') : t('players', { n: players.toLocaleString() }),
-        }),
+        ...(players >= 100
+          ? [
+              el('span', {
+                className: 'chip',
+                textContent: t('players', { n: players.toLocaleString('en') }),
+              }),
+            ]
+          : []),
       ),
       ...(rows.length === 0
         ? [el('p', { className: 'empty', textContent: t('noWinners') })]
         : rows.map((row) =>
             el(
               'div',
-              { className: 'board-row' },
+              { className: row.name === me?.displayName ? 'board-row me' : 'board-row' },
               el('span', { className: 'rank', textContent: String(row.rank) }),
-              el('span', { className: 'who', textContent: row.name }),
+              el('button', {
+                className: 'who link',
+                textContent: row.name,
+                onclick: () => void this.showProfile(row.name),
+              }),
               el('span', {
                 className: 'chip',
                 textContent: t('levelShort', { level: String(levelOf(row.xp).level) }),
@@ -696,6 +986,38 @@ export class AccountUi {
       }),
     );
 
+    const statsCard = $('statsCard');
+    if (statsCard) {
+      statsCard.hidden = me === null;
+      if (me) {
+        const stat = (label: string, value: string): HTMLElement =>
+          el(
+            'div',
+            { className: 'mini-stat' },
+            el('b', { textContent: value }),
+            el('span', { textContent: label }),
+          );
+        statsCard.replaceChildren(
+          el(
+            'h2',
+            { className: 'card-title' },
+            el('span', { className: 'ct' }, icon('signal'), t('yourStats')),
+          ),
+          el(
+            'div',
+            { className: 'mini-stats' },
+            stat(t('statGames'), String(me.gamesPlayed)),
+            stat(t('statKills'), String(me.kills)),
+            stat(t('statCashouts'), String(me.cashouts)),
+          ),
+        );
+      }
+    }
+    const friendsCard = $('friendsCard');
+    if (friendsCard) {
+      friendsCard.hidden = me === null;
+      if (me) void this.renderFriends(friendsCard);
+    }
     const howCard = $('howCard');
     if (howCard && howCard.childElementCount === 0) {
       const step = (n: string, title: CopyKey, body: CopyKey): HTMLElement =>
@@ -742,6 +1064,249 @@ export class AccountUi {
             }),
           ]
         : []),
+    );
+  }
+
+  private friendsTimer: number | null = null;
+
+  /** Friends card: online dots, requests to accept, and adding by exact name. */
+  private async renderFriends(card: HTMLElement): Promise<void> {
+    const r = await api<{
+      friends: { name: string; online: boolean }[];
+      incoming: string[];
+      outgoing: string[];
+    }>('/api/friends');
+    if (!r.ok) return;
+    const { friends, incoming, outgoing } = r.data;
+    const msg = el('p', { className: 'muted small-msg' });
+    const input = el('input', {
+      placeholder: t('friendName'),
+      maxLength: 16,
+      ariaLabel: t('friendName'),
+    });
+    const add = async (): Promise<void> => {
+      const name = input.value.trim();
+      if (!name) return;
+      const res = await api<{ result?: string; error?: string }>('/api/friends/request', {
+        method: 'POST',
+        body: { name },
+      });
+      msg.textContent = t(
+        `friend_${res.ok ? (res.data.result ?? 'requested') : (res.data.error ?? 'not_found')}` as CopyKey,
+        {
+          name,
+        },
+      );
+      if (res.ok) {
+        input.value = '';
+        await this.renderFriends(card);
+        card.querySelector('.small-msg')?.replaceWith(msg);
+      }
+    };
+    input.onkeydown = (e) => {
+      if (e.key === 'Enter') void add();
+    };
+    const act = (
+      label: string,
+      path: string,
+      name: string,
+      cls = 'secondary small',
+    ): HTMLButtonElement =>
+      el('button', {
+        className: cls,
+        textContent: label,
+        onclick: async () => {
+          await api(path, { method: 'POST', body: { name } });
+          await this.renderFriends(card);
+        },
+      });
+    const online = friends.filter((f) => f.online).length;
+    card.replaceChildren(
+      el(
+        'h2',
+        { className: 'card-title' },
+        el('span', { className: 'ct' }, icon('users'), t('friends')),
+        el('span', {
+          className: 'chip',
+          textContent: t('friendsOnline', { n: String(online), total: String(friends.length) }),
+        }),
+      ),
+      ...incoming.map((name) =>
+        el(
+          'div',
+          { className: 'friend-row request' },
+          el('span', { className: 'who', textContent: t('friendWants', { name }) }),
+          act(t('accept'), '/api/friends/accept', name, 'primary small'),
+          act(t('decline'), '/api/friends/remove', name),
+        ),
+      ),
+      ...(friends.length === 0 && incoming.length === 0
+        ? [el('p', { className: 'empty', textContent: t('noFriends') })]
+        : []),
+      ...friends.map((f) =>
+        el(
+          'div',
+          { className: 'friend-row' },
+          el('span', {
+            className: f.online ? 'dot on' : 'dot',
+            title: f.online ? t('online') : t('offline'),
+          }),
+          el('button', {
+            className: 'who link',
+            textContent: f.name,
+            onclick: () => void this.showProfile(f.name),
+          }),
+          el('span', { className: 'muted', textContent: f.online ? t('online') : t('offline') }),
+        ),
+      ),
+      ...outgoing.map((name) =>
+        el(
+          'div',
+          { className: 'friend-row' },
+          el('span', { className: 'who muted', textContent: t('friendRequested', { name }) }),
+          act(t('cancel'), '/api/friends/remove', name),
+        ),
+      ),
+      el(
+        'div',
+        { className: 'amount-row add-friend' },
+        input,
+        el('button', {
+          className: 'secondary small',
+          textContent: t('addFriend'),
+          onclick: () => void add(),
+        }),
+      ),
+      msg,
+    );
+    // Keep online dots fresh while the lobby is open.
+    this.friendsTimer ??= window.setInterval(() => {
+      if (!card.hidden && !card.closest('[hidden]')) void this.renderFriends(card);
+    }, 30_000);
+  }
+
+  /** A player's public profile, with Add friend when signed in. */
+  async showProfile(name: string): Promise<void> {
+    const r = await api<{
+      name: string;
+      level: number;
+      gamesPlayed: number;
+      kills: number;
+      cashouts: number;
+      winningsCents: string;
+      memberSince: string;
+    }>(`/api/players/${encodeURIComponent(name)}`);
+    if (!r.ok) {
+      this.open(
+        el('h2', { textContent: name }),
+        el('p', { className: 'muted', textContent: t('profileHidden') }),
+      );
+      return;
+    }
+    const p = r.data;
+    const stat = (label: string, value: string, cls = ''): HTMLElement =>
+      el(
+        'div',
+        { className: 'mini-stat' },
+        el('b', { className: cls, textContent: value }),
+        el('span', { textContent: label }),
+      );
+    const msg = el('p', { className: 'muted' });
+    const isMe = this.me?.displayName.toLowerCase() === p.name.toLowerCase();
+    // What we already are to each other decides the button.
+    let relation: 'friend' | 'incoming' | 'outgoing' | 'none' = 'none';
+    if (this.me && !isMe) {
+      const f = await api<{ friends: { name: string }[]; incoming: string[]; outgoing: string[] }>(
+        '/api/friends',
+      );
+      const same = (n: string): boolean => n.toLowerCase() === p.name.toLowerCase();
+      if (f.ok) {
+        if (f.data.friends.some((x) => same(x.name))) relation = 'friend';
+        else if (f.data.incoming.some(same)) relation = 'incoming';
+        else if (f.data.outgoing.some(same)) relation = 'outgoing';
+      }
+    }
+    const done = async (): Promise<void> => {
+      await this.showProfile(p.name);
+      void this.renderLobbyExtras();
+    };
+    const relButton =
+      relation === 'friend'
+        ? el('button', {
+            className: 'secondary',
+            textContent: t('removeFriend'),
+            onclick: async () => {
+              await api('/api/friends/remove', { method: 'POST', body: { name: p.name } });
+              await done();
+            },
+          })
+        : relation === 'incoming'
+          ? el('button', {
+              className: 'primary',
+              textContent: t('accept'),
+              onclick: async () => {
+                await api('/api/friends/accept', { method: 'POST', body: { name: p.name } });
+                await done();
+              },
+            })
+          : relation === 'outgoing'
+            ? el('button', {
+                className: 'secondary',
+                textContent: t('requestSent'),
+                disabled: true,
+              })
+            : null;
+    const addBtn =
+      this.me && !isMe && relButton
+        ? [relButton]
+        : this.me && !isMe
+          ? [
+              el('button', {
+                className: 'primary',
+                textContent: t('addFriend'),
+                onclick: async () => {
+                  const res = await api<{ result?: string; error?: string }>(
+                    '/api/friends/request',
+                    {
+                      method: 'POST',
+                      body: { name: p.name },
+                    },
+                  );
+                  msg.textContent = t(
+                    `friend_${res.ok ? (res.data.result ?? 'requested') : (res.data.error ?? 'not_found')}` as CopyKey,
+                    { name: p.name },
+                  );
+                  void this.renderLobbyExtras();
+                },
+              }),
+            ]
+          : [];
+    this.open(
+      el(
+        'div',
+        { className: 'profile-head' },
+        el('div', { className: 'lvl-badge', textContent: String(p.level) }),
+        el('h2', { textContent: p.name }),
+      ),
+      el('p', {
+        className: 'muted',
+        textContent: t('memberSince', {
+          date: new Date(p.memberSince).toLocaleDateString('en', {
+            month: 'long',
+            year: 'numeric',
+          }),
+        }),
+      }),
+      el(
+        'div',
+        { className: 'mini-stats four' },
+        stat(t('statGames'), String(p.gamesPlayed)),
+        stat(t('statKills'), String(p.kills)),
+        stat(t('statCashouts'), String(p.cashouts)),
+        stat(t('statWinnings'), formatUsd(cents(BigInt(p.winningsCents))), 'gold'),
+      ),
+      ...addBtn,
+      msg,
     );
   }
 
@@ -823,7 +1388,7 @@ export class AccountUi {
       el('div', { className: 'wallet-big', textContent: formatUsd(usd) }),
       el('div', {
         className: 'wallet-sol',
-        textContent: price ? formatSol(centsToLamportsFloor(usd, price)) : '—',
+        textContent: price ? formatSolShort(centsToLamportsFloor(usd, price)) : '—',
       }),
       me
         ? el(
@@ -987,25 +1552,42 @@ export class AccountUi {
   // --------------------------------------------------------------- skins
   private async showSkins(): Promise<void> {
     const r = await api<{
-      skins: { id: string; name: string; priceCents: string; owned: boolean }[];
+      skins: {
+        id: string;
+        name: string;
+        priceCents: string;
+        owned: boolean;
+        unlockLevel: number | null;
+      }[];
       equipped: string;
     }>('/api/cosmetics');
     if (!r.ok) return;
     const msg = el('p', { className: 'error' });
-    const list = el('div', { className: 'stack' });
+    const list = el('div', { className: 'skin-grid' });
+    const previews: { canvas: HTMLCanvasElement; wire: number }[] = [];
     for (const s of r.data.skins) {
       const price = BigInt(s.priceCents);
       const equipped = s.id === r.data.equipped;
+      const locked = s.unlockLevel !== null && !s.owned;
       const label = equipped
         ? t('skinEquipped')
         : s.owned
           ? t('skinEquip')
-          : t('skinBuy', { price: formatUsd(cents(price)) });
+          : locked
+            ? t('skinUnlockAt', { level: String(s.unlockLevel) })
+            : t('skinBuy', { price: formatUsd(cents(price)) });
+      // Buying spends balance and cannot be undone: the first click asks to confirm.
+      let confirming = false;
       const btn = el('button', {
-        className: s.owned ? 'secondary' : 'primary',
+        className: s.owned || locked ? 'secondary small' : 'primary small',
         textContent: label,
-        disabled: equipped,
+        disabled: equipped || locked,
         onclick: async () => {
+          if (!s.owned && !confirming) {
+            confirming = true;
+            btn.textContent = t('skinConfirm', { price: formatUsd(cents(price)) });
+            return;
+          }
           const path = s.owned ? '/api/cosmetics/equip' : '/api/cosmetics/buy';
           const res = await api<{ error?: string }>(path, {
             method: 'POST',
@@ -1022,12 +1604,28 @@ export class AccountUi {
           void this.showSkins();
         },
       });
-      const priceText = price === 0n ? t('skinFree') : formatUsd(cents(price));
+      const priceText =
+        s.unlockLevel !== null
+          ? t('levelShort', { level: String(s.unlockLevel) })
+          : price === 0n
+            ? t('skinFree')
+            : formatUsd(cents(price));
+      const canvas = el('canvas', { className: 'skin-card-preview' });
+      previews.push({ canvas, wire: skinById(s.id)?.wireId ?? 0 });
       list.append(
         el(
           'div',
-          { className: 'row' },
-          el('span', { textContent: `${s.name} · ${priceText}` }),
+          { className: equipped ? 'skin-card on' : locked ? 'skin-card locked' : 'skin-card' },
+          canvas,
+          el(
+            'div',
+            { className: 'skin-card-meta' },
+            el('b', { textContent: s.name }),
+            el('span', {
+              className: price === 0n || s.owned ? 'muted' : 'gold',
+              textContent: s.owned && price > 0n ? t('skinOwned') : priceText,
+            }),
+          ),
           btn,
         ),
       );
@@ -1038,6 +1636,16 @@ export class AccountUi {
       list,
       msg,
     );
+    // Live previews drawn by the game renderer; they stop when the dialog closes.
+    requestAnimationFrame(() => {
+      const items = previews.map((p) => ({ ...p, renderer: new Renderer(p.canvas) }));
+      const loop = (now: number): void => {
+        if (!items[0]?.canvas.isConnected) return;
+        for (const it of items) it.renderer.drawPreview(it.wire, now);
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    });
   }
 
   // ------------------------------------------------------ how-to / FAQ
@@ -1062,21 +1670,43 @@ export class AccountUi {
   }
 
   // --------------------------------------------------------- trust footer
+  /** Fee, fair play and status pages: linked from every lobby footer. */
+  private trustLinks(): HTMLElement {
+    return el(
+      'nav',
+      { className: 'trust-links', ariaLabel: t('pgNavLabel') },
+      el('a', { href: '/fees', textContent: t('pgTrustFee') }),
+      el('a', { href: '/fair-play', textContent: t('pgTrustFair') }),
+      el('a', { href: '/status', textContent: t('pgTrustStatus') }),
+    );
+  }
+
   private async renderFooter(): Promise<void> {
     const footer = document.querySelector('footer');
-    if (!footer || !this.moneyEnabled) return;
+    if (!footer) return;
+    if (!this.moneyEnabled) {
+      footer.prepend(this.trustLinks());
+      return;
+    }
     const trust = await api<{
-      company: string;
-      address: string;
+      company: string | null;
+      address: string | null;
       hotWalletAddress: string;
       cluster: string;
     }>('/api/trust');
     const reserves = await api<{ ratioBps: string | null }>('/api/reserves');
-    if (!trust.ok) return;
+    if (!trust.ok) {
+      footer.prepend(this.trustLinks());
+      return;
+    }
     const ratio =
       reserves.data.ratioBps === null ? 'n/a' : (Number(reserves.data.ratioBps) / 10000).toFixed(2);
     footer.replaceChildren(
-      `${trust.data.company}, ${trust.data.address} · `,
+      this.trustLinks(),
+      // The operator line appears once COMPANY_NAME and COMPANY_ADDRESS are configured.
+      trust.data.company && trust.data.address
+        ? `${trust.data.company}, ${trust.data.address} · `
+        : '',
       el('button', {
         className: 'link',
         textContent: t('terms'),
