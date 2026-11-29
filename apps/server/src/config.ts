@@ -3,6 +3,7 @@
  * No secrets live in the repo; see .env.example for the full list.
  */
 import { z } from 'zod';
+import { isPlaceholderSender, isResendTestSender } from './mail/sender.js';
 
 const COMPANY_NAME_UNSET_DEFAULT = 'Company name not configured';
 const COMPANY_ADDRESS_UNSET_DEFAULT = 'Registered address not configured';
@@ -104,7 +105,10 @@ const schema = z.object({
   MAIL_PROVIDER: z.enum(['log', 'resend', 'postmark']).default('log'),
   /** Secret. The provider's API key or server token. */
   MAIL_API_KEY: z.string().optional(),
+  /** "Name <address>" on your verified sending domain, e.g. Snake Arena <no-reply@mail.yourdomain.com>. */
   MAIL_FROM: z.string().default('Snake Arena <no-reply@example.com>'),
+  /** Optional: where replies to account emails go (a monitored support inbox). */
+  MAIL_REPLY_TO: z.string().trim().email().optional(),
   MONEY_JOURNAL_DIR: z.string().default('./data/journal'),
   ARENA_STATE_DIR: z.string().default('./data/arena-state'),
 
@@ -181,6 +185,12 @@ function crossCheck(c: Config): string[] {
   if (c.NODE_ENV === 'production' && !c.TOTP_KEY) errs.push('TOTP_KEY must be set in production');
   if (c.MAIL_PROVIDER !== 'log' && !c.MAIL_API_KEY)
     errs.push(`MAIL_PROVIDER=${c.MAIL_PROVIDER} requires MAIL_API_KEY`);
+  // The placeholder sender would be refused by the provider ("domain is not verified").
+  if (c.MAIL_PROVIDER !== 'log' && isPlaceholderSender(c.MAIL_FROM))
+    errs.push('MAIL_FROM must be an address on your verified sending domain');
+  // Resend's test sender only reaches the Resend account owner, never players.
+  if (c.FLAG_MAINNET && isResendTestSender(c.MAIL_FROM))
+    errs.push('FLAG_MAINNET needs MAIL_FROM on your own verified domain, not resend.dev');
   // Real money needs real email: verification, resets and address confirmations.
   if (c.FLAG_MAINNET && (c.MAIL_PROVIDER === 'log' || !c.PUBLIC_BASE_URL))
     errs.push('FLAG_MAINNET requires a real MAIL_PROVIDER and PUBLIC_BASE_URL');

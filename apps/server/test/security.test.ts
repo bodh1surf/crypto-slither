@@ -7,7 +7,9 @@ import { loadConfig } from '../src/config.js';
 import { tx } from '../src/db/db.js';
 import { Arena } from '../src/game/arena.js';
 import { L, ensurePlayerAccount, playerBalanceCents, postEntry } from '../src/ledger/ledger.js';
-import { HttpMailer, MemoryMailer } from '../src/mail/mailer.js';
+import { HttpMailer, MemoryMailer, USER_AGENT } from '../src/mail/mailer.js';
+import { mail } from '../src/mail/templates.js';
+import { LogAlertSink } from '../src/alerts.js';
 import { SessionManager } from '../src/net/sessions.js';
 import { buildApp, type App } from '../src/server.js';
 import { DerivedKeyStore } from '../src/solana/keystore.js';
@@ -62,38 +64,240 @@ describe('TOTP (RFC 6238, SHA-1, 6 digits)', () => {
 });
 
 describe('email providers', () => {
-  it('Resend and Postmark get one JSON POST each; a rejection throws', async () => {
-    const calls: { url: string; init: RequestInit }[] = [];
-    const fake = (ok: boolean) =>
-      (async (url: string | URL | Request, init?: RequestInit) => {
-        calls.push({ url: String(url), init: init ?? {} });
-        return new Response(ok ? '{}' : 'bad sender', { status: ok ? 200 : 422 });
-      }) as typeof fetch;
-    const m = { to: 'a@b.test', subject: 'Hi', text: 'hello', html: '<p>hello</p>' };
-    await new HttpMailer('resend', 'key1', 'From <f@x.test>', silentLog, fake(true)).send(m);
-    await new HttpMailer('postmark', 'tok2', 'From <f@x.test>', silentLog, fake(true)).send(m);
-    expect(calls[0]?.url).toBe('https://api.resend.com/emails');
-    expect((calls[0]?.init.headers as Record<string, string>)['authorization']).toBe('Bearer key1');
-    expect(JSON.parse(String(calls[0]?.init.body))).toMatchObject({
+  type Call = { url: string; headers: Record<string, string>; body: Record<string, unknown> };
+  /** A fake provider that answers with the given responses in turn (an Error = network failure). */
+  function fakeProvider(replies: (Response | Error)[]): { fetch: typeof fetch; calls: Call[] } {
+    const calls: Call[] = [];
+    const f = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({
+        url: String(url),
+        headers: (init?.headers ?? {}) as Record<string, string>,
+        body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+      });
+      const next = replies.shift() ?? new Response('{"id":"x"}', { status: 200 });
+      if (next instanceof Error) throw next;
+      return next;
+    }) as typeof fetch;
+    return { fetch: f, calls };
+  }
+  const waits: number[] = [];
+  const sleep = async (ms: number): Promise<void> => {
+    waits.push(ms);
+  };
+  const m = { to: 'a@b.test', subject: 'Hi', text: 'hello', html: '<p>hello</p>', kind: 'reset' };
+  const resend = (f: typeof fetch, alerts?: LogAlertSink) =>
+    new HttpMailer({
+      provider: 'resend',
+      apiKey: 're_key1',
+      from: 'Snake Arena <no-reply@mail.x.test>',
+      replyTo: 'help@x.test',
+      log: silentLog,
+      alerts,
+      fetch: f,
+      sleep,
+    });
+
+  it('Resend: one POST with a User-Agent, an idempotency key, the reply-to and a kind tag', async () => {
+    const p = fakeProvider([new Response('{"id":"e1"}', { status: 200 })]);
+    await resend(p.fetch).send(m);
+    expect(p.calls).toHaveLength(1);
+    const c = p.calls[0] as Call;
+    expect(c.url).toBe('https://api.resend.com/emails');
+    expect(c.headers['authorization']).toBe('Bearer re_key1');
+    expect(c.headers['user-agent']).toBe(USER_AGENT); // Resend answers 403 without one
+    expect(c.headers['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
+    expect(c.body).toEqual({
+      from: 'Snake Arena <no-reply@mail.x.test>',
       to: ['a@b.test'],
       subject: 'Hi',
+      text: 'hello',
+      html: '<p>hello</p>',
+      reply_to: 'help@x.test',
+      tags: [{ name: 'kind', value: 'reset' }],
     });
-    expect(calls[1]?.url).toBe('https://api.postmarkapp.com/email');
-    expect((calls[1]?.init.headers as Record<string, string>)['x-postmark-server-token']).toBe(
-      'tok2',
-    );
-    await expect(
-      new HttpMailer('resend', 'k', 'f@x.test', silentLog, fake(false)).send(m),
-    ).rejects.toThrow(/422/);
+  });
+
+  it('retries rate limits, 5xx and network errors with the same idempotency key', async () => {
+    waits.length = 0;
+    const p = fakeProvider([
+      new Response('{"name":"rate_limit_exceeded"}', {
+        status: 429,
+        headers: { 'retry-after': '2' },
+      }),
+      new Error('socket hang up'),
+      new Response('{"id":"e2"}', { status: 200 }),
+    ]);
+    await resend(p.fetch).send(m);
+    expect(p.calls).toHaveLength(3);
+    const keys = new Set(p.calls.map((c) => c.headers['idempotency-key']));
+    expect(keys.size).toBe(1); // a retry can never send the email twice
+    expect(waits).toEqual([2000, 4000]); // retry-after first, then the backoff
+
+    const five = fakeProvider([
+      new Response('{"name":"application_error"}', { status: 500 }),
+      new Response('{"name":"service_unavailable"}', { status: 503 }),
+      new Response('{"id":"e3"}', { status: 200 }),
+    ]);
+    await resend(five.fetch).send(m);
+    expect(five.calls).toHaveLength(3);
+  });
+
+  it('never retries quota limits or request errors, and alerts once per kind of failure', async () => {
+    const alerts = new LogAlertSink(silentLog);
+    const quota = fakeProvider([
+      new Response('{"name":"daily_quota_exceeded"}', {
+        status: 429,
+        headers: { 'retry-after': '1' },
+      }),
+    ]);
+    await expect(resend(quota.fetch, alerts).send(m)).rejects.toThrow(/daily_quota_exceeded/);
+    expect(quota.calls).toHaveLength(1);
+    expect(alerts.raised).toEqual([
+      {
+        kind: 'email_failed',
+        key: 'resend:429',
+        details: expect.objectContaining({ kind: 'reset' }),
+      },
+    ]);
+    // The same failure again is throttled...
+    const again = fakeProvider([new Response('{"name":"daily_quota_exceeded"}', { status: 429 })]);
+    await expect(resend(again.fetch, alerts).send(m)).rejects.toThrow(/quota/);
+    expect(alerts.raised).toHaveLength(1);
+    // ...but a different one (a revoked key) is not hidden behind it.
+    const bad = fakeProvider([new Response('{"name":"validation_error"}', { status: 403 })]);
+    await expect(resend(bad.fetch, alerts).send(m)).rejects.toThrow(/403/);
+    expect(bad.calls).toHaveLength(1);
+    expect(alerts.raised.map((a) => a.key)).toEqual(['resend:429', 'resend:403']);
+
+    // A long retry-after is not worth holding the send open for.
+    const slow = fakeProvider([
+      new Response('{"name":"rate_limit_exceeded"}', {
+        status: 429,
+        headers: { 'retry-after': '60' },
+      }),
+    ]);
+    await expect(resend(slow.fetch).send(m)).rejects.toThrow(/429/);
+    expect(slow.calls).toHaveLength(1);
+
+    // An empty retry-after means "use the backoff", not "retry at once".
+    waits.length = 0;
+    const blank = fakeProvider([
+      new Response('{"name":"rate_limit_exceeded"}', {
+        status: 429,
+        headers: { 'retry-after': ' ' },
+      }),
+      new Response('{"id":"e4"}', { status: 200 }),
+    ]);
+    await resend(blank.fetch).send(m);
+    expect(waits).toEqual([1000]);
+  });
+
+  it('gives up after three tries, and Postmark (no idempotency) is not retried after a network error', async () => {
+    const down = fakeProvider([
+      new Response('', { status: 503 }),
+      new Response('', { status: 503 }),
+      new Response('', { status: 503 }),
+      new Response('{"id":"never"}', { status: 200 }),
+    ]);
+    await expect(resend(down.fetch).send(m)).rejects.toThrow(/503/);
+    expect(down.calls).toHaveLength(3);
+
+    const pm = fakeProvider([new Error('timeout')]);
+    const postmark = new HttpMailer({
+      provider: 'postmark',
+      apiKey: 'tok2',
+      from: 'f@x.test',
+      log: silentLog,
+      fetch: pm.fetch,
+      sleep,
+    });
+    await expect(postmark.send(m)).rejects.toThrow(/timeout/);
+    expect(pm.calls).toHaveLength(1);
+    expect(pm.calls[0]?.headers['x-postmark-server-token']).toBe('tok2');
+    expect(pm.calls[0]?.body).toMatchObject({ To: 'a@b.test', Tag: 'reset' });
+
+    // A gateway 504 may hide a delivered email: Postmark is not retried. A 503 (not accepted) is.
+    const gw = fakeProvider([new Response('gateway timeout', { status: 504 })]);
+    const pm2 = new HttpMailer({
+      provider: 'postmark',
+      apiKey: 'tok2',
+      from: 'f@x.test',
+      log: silentLog,
+      fetch: gw.fetch,
+      sleep,
+    });
+    await expect(pm2.send(m)).rejects.toThrow(/504/);
+    expect(gw.calls).toHaveLength(1);
+    const busy = fakeProvider([
+      new Response('', { status: 503 }),
+      new Response('{}', { status: 200 }),
+    ]);
+    const pm3 = new HttpMailer({
+      provider: 'postmark',
+      apiKey: 'tok2',
+      from: 'f@x.test',
+      log: silentLog,
+      fetch: busy.fetch,
+      sleep,
+    });
+    await pm3.send(m);
+    expect(busy.calls).toHaveLength(2);
+    // Resend's idempotency key makes a 504 retry safe.
+    const rgw = fakeProvider([
+      new Response('', { status: 504 }),
+      new Response('{"id":"e5"}', { status: 200 }),
+    ]);
+    await resend(rgw.fetch).send(m);
+    expect(rgw.calls).toHaveLength(2);
   });
 });
 
 describe('config guards', () => {
-  it('production needs a 2FA key; real mail needs an API key; mainnet needs real mail', () => {
+  it('production needs a 2FA key; real mail needs an API key and a real sender; mainnet needs real mail', () => {
     expect(() => loadConfig({ NODE_ENV: 'production', CORS_ORIGINS: 'https://x.test' })).toThrow(
       /TOTP_KEY/,
     );
     expect(() => loadConfig({ MAIL_PROVIDER: 'resend' })).toThrow(/MAIL_API_KEY/);
+    expect(() => loadConfig({ MAIL_PROVIDER: 'resend', MAIL_API_KEY: 're_x' })).toThrow(
+      /MAIL_FROM must be an address on your verified sending domain/,
+    );
+    expect(() =>
+      loadConfig({
+        MAIL_PROVIDER: 'resend',
+        MAIL_API_KEY: 're_x',
+        MAIL_FROM: 'Snake Arena <no-reply@mail.snake.test>',
+        MAIL_REPLY_TO: ' help@snake.test ',
+      }),
+    ).not.toThrow();
+    // Placeholders in any form: a subdomain, .org, bare, quoted, or with no address at all.
+    for (const from of [
+      'Snake Arena <no-reply@mail.example.com>',
+      'no-reply@example.org',
+      '"Snake Arena <no-reply@example.net>"',
+      'NO-REPLY@EXAMPLE.COM ',
+      'Snake Arena',
+    ]) {
+      expect(() =>
+        loadConfig({ MAIL_PROVIDER: 'resend', MAIL_API_KEY: 're_x', MAIL_FROM: from }),
+      ).toThrow(/verified sending domain/);
+    }
+    expect(() =>
+      loadConfig({ MAIL_PROVIDER: 'resend', MAIL_API_KEY: 're_x', MAIL_FROM: 'a@myexample.com' }),
+    ).not.toThrow();
+    // Resend's test sender only reaches the account owner: never on real money.
+    expect(() =>
+      loadConfig({
+        SOLANA_CLUSTER: 'mainnet',
+        FLAG_MAINNET: 'true',
+        PRICE_SOURCE: 'hermes',
+        COMPANY_NAME: 'X Ltd',
+        COMPANY_ADDRESS: '1 Street',
+        MAIL_PROVIDER: 'resend',
+        MAIL_API_KEY: 're_x',
+        MAIL_FROM: 'Snake Arena <onboarding@resend.dev>',
+        PUBLIC_BASE_URL: 'https://play.snake.test',
+      }),
+    ).toThrow(/not resend\.dev/);
     expect(() =>
       loadConfig({
         SOLANA_CLUSTER: 'mainnet',
@@ -103,6 +307,19 @@ describe('config guards', () => {
         COMPANY_ADDRESS: '1 Street',
       }),
     ).toThrow(/real MAIL_PROVIDER/);
+  });
+
+  it('every account email carries a kind tag that Resend accepts', () => {
+    const all = [
+      mail.verify('a@b.test', 'Ann', 'https://x.test/#verify=t'),
+      mail.reset('a@b.test', 'https://x.test/#reset=t', 24),
+      mail.address('a@b.test', 'Addr', 24, 'https://x.test/#address=t'),
+      mail.passwordChanged('a@b.test', 24),
+      mail.twoFactorOn('a@b.test'),
+      mail.twoFactorOff('a@b.test', 24),
+    ];
+    for (const x of all) expect(x.kind).toMatch(/^[A-Za-z0-9_-]{1,256}$/);
+    expect(new Set(all.map((x) => x.kind)).size).toBe(all.length);
   });
 });
 
@@ -311,7 +528,8 @@ describe('password change and sessions', () => {
   });
 });
 
-async function turnOn2fa(cookie: string): Promise<{ key: Buffer; codes: string[] }> {
+/** Turns 2FA on; `used` is the exact code that did it (recomputing it later can cross a 30 s step). */
+async function turnOn2fa(cookie: string): Promise<{ key: Buffer; codes: string[]; used: string }> {
   const setup = (await post('/api/security/2fa/setup', {}, cookie)).json() as {
     secret: string;
     uri: string;
@@ -319,19 +537,16 @@ async function turnOn2fa(cookie: string): Promise<{ key: Buffer; codes: string[]
   expect(setup.uri).toMatch(/^otpauth:\/\/totp\/Snake%20Arena%3A/);
   const key = base32Decode(setup.secret);
   expect((await post('/api/security/2fa/enable', { code: '000000' }, cookie)).statusCode).toBe(400);
-  const on = await post(
-    '/api/security/2fa/enable',
-    { code: hotp(key, stepAt(Date.now())) },
-    cookie,
-  );
+  const used = hotp(key, stepAt(Date.now()));
+  const on = await post('/api/security/2fa/enable', { code: used }, cookie);
   expect(on.statusCode).toBe(200);
-  return { key, codes: (on.json() as { recoveryCodes: string[] }).recoveryCodes };
+  return { key, codes: (on.json() as { recoveryCodes: string[] }).recoveryCodes, used };
 }
 
 describe('two-factor sign-in', () => {
   it('needs a code after the password; a code works once; recovery codes work once', async () => {
     const a = await signup('Twofa');
-    const { key, codes } = await turnOn2fa(a.cookie);
+    const { key, codes, used } = await turnOn2fa(a.cookie);
     expect(codes).toHaveLength(10);
     expect(mailer.last(a.email)?.subject).toMatch(/Two-factor sign-in is on/);
     expect((await security(a.cookie)).twoFactor).toBe(true);
@@ -348,7 +563,6 @@ describe('two-factor sign-in', () => {
     expect(mfa).not.toBe('');
 
     // The code used to turn 2FA on cannot be replayed.
-    const used = hotp(key, stepAt(Date.now()));
     const replay = await post('/api/auth/2fa', { code: used }, mfa);
     expect(replay.json()).toEqual({ error: 'bad_code' });
     const ok = await post('/api/auth/2fa', { code: codes[0] }, mfa);

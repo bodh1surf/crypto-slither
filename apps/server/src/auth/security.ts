@@ -206,7 +206,7 @@ export class AccountSecurity {
     if (!row || row.status !== 'active') return;
     const token = await this.issue(this.d.db, row.id, 'reset', null);
     if (!token) return;
-    this.send(mail.reset(row.email, this.link('reset', token)));
+    this.send(mail.reset(row.email, this.link('reset', token), this.d.cfg.freezeHours));
   }
 
   /** Sets the password, signs out every device, confirms the email, and pauses withdrawals. */

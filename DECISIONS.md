@@ -566,3 +566,28 @@ The owner chose unique display names, so a name now identifies exactly one playe
 - **Session list:** the device (from the user agent), the sign-in time and a masked IP, with "Sign out everywhere else".
 - **Light theme status colours:** the light theme now has darker success, warning and danger shades, so status text meets WCAG AA on white. Overlays drawn on the arena keep the bright ones.
 - **Terms v2 to-do:** mention the address hold, the pause after security changes and the 2FA rule for large withdrawals. Editing v1 would change its hash, so it waits for v2.
+
+## Email provider: Resend (2026-11-28)
+
+- **The owner chose Resend.** `MAIL_PROVIDER=resend` in production. Postmark stays supported as a fallback, and `log` stays the development default.
+- **The sender follows Resend's documented rules** (checked against resend.com/docs on 28 Nov 2026):
+  - Every request sends a `User-Agent`; Resend refuses requests without one (403).
+  - **Idempotency:** each email gets one `Idempotency-Key`, reused on every retry, so a retry after a timeout cannot send it twice. Keys are kept for 24 hours.
+  - **Retried:** 429 rate limits (after `retry-after`, up to 10 s), 5xx, 409 `concurrent_idempotent_requests` and network errors. At most 3 tries.
+  - **Not retried:** quota 429s (daily or monthly; Resend doesn't queue them) and every other 4xx.
+  - **Postmark has no idempotency key,** so only 429 and 503 ("not accepted") are retried there. A timeout or a 502/504 may hide a delivered email.
+  - A final failure raises an `email_failed` alert, throttled per provider and failure kind. One bad recipient can't hide an outage. Sending still never fails a player's request.
+- **Tags:** each email is tagged with its kind (`verify`, `reset`, `address`, `password_changed`, `two_factor_on`, `two_factor_off`), so the Resend dashboard can filter by type.
+- **Config guards:**
+  - A real provider needs `MAIL_API_KEY` and a `MAIL_FROM` that isn't a placeholder (`example.com`, `.org` or `.net`, subdomains or quoted values included).
+  - Mainnet also refuses Resend's `resend.dev` test sender.
+  - `MAIL_REPLY_TO` is optional (a bare address).
+- **Tools read `apps/server/.env` with Node's own parser** (`node:util` `parseEnv`, the one `--env-file` uses). This applies to `mail:test`, `incident` and `dev:credit`, so quotes and `# comments` behave as they do in the server.
+- **Testing:** `pnpm mail:test <address>` sends one test email with the configured settings. Before a domain is verified, `onboarding@resend.dev` delivers only to the Resend account's own address.
+- **Owner setup steps** are in `docs/EMAIL_SETUP.md`:
+  - send from a subdomain
+  - choose the region when adding the domain
+  - add the DKIM, SPF and MX records, then DMARC starting at `p=none`
+  - use a sending-only key restricted to the domain
+- **Plan:** the Free plan stops at 100 emails a day (and 3,000 a month), which a launch day can exceed. Move to Pro ($20 a month, 50,000 emails, no daily limit) before launch.
+- **Not built (ask first):** bounce and complaint webhooks (`email.bounced`, `email.complained`).

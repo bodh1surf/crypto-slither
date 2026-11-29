@@ -181,7 +181,7 @@ export async function startBank(
     );
 
   // Account safety: email, 2FA and the withdrawal address book.
-  const mailer = overrides.mailer ?? createMailer(config, log);
+  const mailer = overrides.mailer ?? createMailer(config, log, alerts);
   if (config.MAIL_PROVIDER === 'log')
     log.warn(
       'MAIL_PROVIDER=log: emails (verification, reset, address links) go to this log, not inboxes',

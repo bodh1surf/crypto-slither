@@ -10,16 +10,15 @@
  * Write for players: what is affected, whether money is safe, what to expect.
  */
 import { existsSync, readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
 import { createDb } from '../apps/server/src/db/db.js';
 
 function databaseUrl(): string {
   if (process.env['DATABASE_URL']) return process.env['DATABASE_URL'];
   const file = 'apps/server/.env';
   if (!existsSync(file)) return '';
-  const line = readFileSync(file, 'utf8')
-    .split('\n')
-    .find((l) => l.startsWith('DATABASE_URL='));
-  return line ? line.slice('DATABASE_URL='.length).trim() : '';
+  // Node's own parser, the one the server's --env-file uses (quotes, # comments).
+  return (parseEnv(readFileSync(file, 'utf8')) as Record<string, string>)['DATABASE_URL'] ?? '';
 }
 
 const url = databaseUrl();

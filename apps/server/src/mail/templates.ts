@@ -10,6 +10,7 @@ const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeA
 const BRAND = 'Snake Arena';
 
 function build(
+  kind: string,
   to: string,
   subject: string,
   paragraphs: string[],
@@ -35,12 +36,13 @@ function build(
     button +
     `<p style="margin:22px 0 0;font:13px/1.5 system-ui,sans-serif;color:#6b6585">${esc(footer)}</p>` +
     `</div>`;
-  return { to, subject, text, html };
+  return { to, subject, text, html, kind };
 }
 
 export const mail = {
   verify: (to: string, name: string, url: string): Mail =>
     build(
+      'verify',
       to,
       `Confirm your email for ${BRAND}`,
       [
@@ -51,13 +53,14 @@ export const mail = {
       'If you didn’t create an account, you can ignore this email.',
     ),
 
-  reset: (to: string, url: string): Mail =>
+  reset: (to: string, url: string, freezeHours: number): Mail =>
     build(
+      'reset',
       to,
       `Reset your ${BRAND} password`,
       [
         'Someone asked to reset the password for this account. The link works for 30 minutes and only once.',
-        'After a reset you are signed out everywhere, and withdrawals pause for 24 hours to protect your balance.',
+        `After a reset you are signed out everywhere, and withdrawals pause for ${freezeHours} hours to protect your balance.`,
       ],
       { label: 'Choose a new password', url },
       'If you didn’t ask for this, ignore this email. Your password has not changed.',
@@ -65,6 +68,7 @@ export const mail = {
 
   address: (to: string, address: string, holdHours: number, url: string): Mail =>
     build(
+      'address',
       to,
       'Confirm a new withdrawal address',
       [
@@ -76,18 +80,18 @@ export const mail = {
     ),
 
   passwordChanged: (to: string, freezeHours: number): Mail =>
-    build(to, `Your ${BRAND} password was changed`, [
+    build('password_changed', to, `Your ${BRAND} password was changed`, [
       'The password for your account was just changed, and other devices were signed out.',
       `Withdrawals are paused for ${freezeHours} hours as a precaution.`,
     ]),
 
   twoFactorOn: (to: string): Mail =>
-    build(to, 'Two-factor sign-in is on', [
+    build('two_factor_on', to, 'Two-factor sign-in is on', [
       'Two-factor sign-in was turned on for your account. You’ll need a code from your authenticator app to sign in and to withdraw.',
     ]),
 
   twoFactorOff: (to: string, freezeHours: number): Mail =>
-    build(to, 'Two-factor sign-in was turned off', [
+    build('two_factor_off', to, 'Two-factor sign-in was turned off', [
       'Two-factor sign-in was turned off for your account.',
       `Withdrawals are paused for ${freezeHours} hours as a precaution.`,
     ]),

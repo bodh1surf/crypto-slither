@@ -19,6 +19,7 @@
     "devnet:deposit": "tsx tools/devnet-deposit.ts",
     "dev:credit": "tsx tools/dev-credit.ts",
     "incident": "tsx tools/incident.ts",
+    "mail:test": "tsx tools/mail-test.ts",
     "bot-army": "tsx tools/bot-army.ts"
   },
   "devDependencies": {

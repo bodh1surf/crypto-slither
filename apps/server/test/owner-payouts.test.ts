@@ -184,6 +184,7 @@ describe('mainnet operator guard', () => {
       PRICE_SOURCE: 'hermes',
       MAIL_PROVIDER: 'resend',
       MAIL_API_KEY: 're_test',
+      MAIL_FROM: 'Snake Arena <no-reply@mail.snake.test>',
       PUBLIC_BASE_URL: 'https://play.example.com',
     };
     expect(() => loadConfig(base)).toThrow(/COMPANY_NAME and COMPANY_ADDRESS/);
